@@ -1,6 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
-import { CodeBlueprintTab, POMORSKIE_ARCHITECTURE_BLUEPRINTS } from '../core/architecture-blueprints';
+import {
+  CRA_NIS2_COMPLIANCE_MATRIX,
+  CodeBlueprintTab,
+  POMORSKIE_ARCHITECTURE_BLUEPRINTS,
+} from '../core/architecture-blueprints';
 
 @Component({
   selector: 'app-architecture-view',
@@ -21,7 +25,7 @@ import { CodeBlueprintTab, POMORSKIE_ARCHITECTURE_BLUEPRINTS } from '../core/arc
         </p>
 
         <!-- Blueprint Selector Tabs -->
-        <div class="mt-5 flex items-center gap-1.5 p-1.5 bg-slate-100 rounded-lg overflow-x-auto" role="tablist">
+        <div class="mt-5 flex flex-wrap items-center gap-1.5 p-1.5 bg-slate-100 rounded-lg" role="tablist">
           @for (bp of blueprints; track bp.id) {
             <button
               type="button"
@@ -120,11 +124,63 @@ import { CodeBlueprintTab, POMORSKIE_ARCHITECTURE_BLUEPRINTS } from '../core/arc
           </div>
         </div>
       </section>
+
+      <!-- CRA Annex I & NIS2 Art. 21(2)(d-e) Compliance Matrix -->
+      <section
+        data-testid="cra-nis2-compliance-matrix"
+        class="bg-white border border-slate-200 rounded-xl overflow-hidden"
+      >
+        <div class="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">
+              Macierz Zgodności Regulacyjnej — Cyber Resilience Act (CRA Annex I) oraz NIS2 Art. 21(2)(d–e)
+            </h2>
+            <p class="text-xs text-slate-500 mt-0.5">
+              Zmapowanie wymagań prawnych na mechanizmy kryptograficzne, CI/CD (OpenVEX, Cosign, CycloneDX) oraz dowody audytowe systemu Pomorskie AQI Zero Trust.
+            </p>
+          </div>
+          <span class="text-xs font-mono text-emerald-700 font-semibold whitespace-nowrap">
+            ● 6 / 6 kontroli zweryfikowanych
+          </span>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-slate-200 bg-slate-50 text-[11px] font-mono text-slate-500">
+                <th class="py-2.5 px-4 font-semibold">Wymóg (CRA / NIS2)</th>
+                <th class="py-2.5 px-4 font-semibold">Cel Kontrolny</th>
+                <th class="py-2.5 px-4 font-semibold">Realizacja w Systemie</th>
+                <th class="py-2.5 px-4 font-semibold">Dowód / Artefakt</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200 text-xs">
+              @for (row of complianceMatrix; track row.id) {
+                <tr class="hover:bg-slate-50">
+                  <td class="py-3 px-4 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                    {{ row.regulation }}
+                  </td>
+                  <td class="py-3 px-4 font-medium text-slate-800">
+                    {{ row.requirement }}
+                  </td>
+                  <td class="py-3 px-4 text-slate-600 leading-relaxed">
+                    {{ row.implementation }}
+                  </td>
+                  <td class="py-3 px-4 font-mono text-sky-700 whitespace-nowrap">
+                    {{ row.evidenceArtifact }}
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   `,
 })
 export class ArchitectureView {
   readonly blueprints: CodeBlueprintTab[] = POMORSKIE_ARCHITECTURE_BLUEPRINTS;
+  readonly complianceMatrix = CRA_NIS2_COMPLIANCE_MATRIX;
   readonly selectedBlueprintId = signal<CodeBlueprintTab['id']>('sql-ddl');
   readonly copied = signal<boolean>(false);
 

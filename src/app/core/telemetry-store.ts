@@ -1,7 +1,9 @@
-import { Injectable, computed, signal } from '@angular/core';
+import { isPlatformBrowser } from '@angular/common';
+import { Injectable, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import {
   AnomalyRecord,
   ApiIngestLogRecord,
+  LastPacketIntegrityMeta,
   PacketVerificationResult,
   PomeranianRegion,
   SignedTelemetryPayload,
@@ -10,7 +12,9 @@ import {
   StationSource,
   TelemetryData,
   TelemetryHeader,
+  TimescaleStationPoint,
   WormLogEntry,
+  buildStationLastPacketIntegrity,
   calculateAqiIndex,
   calculateDistanceKm,
   canonicalizeTelemetryPayload,
@@ -326,12 +330,16 @@ function buildInitialStations(): StationNode[] {
         ? 1.0
         : computePearsonCorrelation(ustkaHistory, st.historyPm25);
 
-    return {
+    const completed: StationNode = {
       ...st,
       aqi,
       aqiCategory: category,
       distanceToUstkaKm,
       spatialCorrelationToUstka,
+    };
+    return {
+      ...completed,
+      lastPacket: buildStationLastPacketIntegrity(completed),
     };
   });
 }
@@ -693,8 +701,31 @@ const INITIAL_API_INGEST_LOGS: ApiIngestLogRecord[] = [
   },
 ];
 
+export interface TimescaleDbQueryMeta {
+  engine: string;
+  hypertable: string;
+  spatialIndex: string;
+  executedAt: string;
+  queryTimeMs: number;
+  rowCount: number;
+  sqlPreview: string;
+}
+
+interface TimescaleApiResponse {
+  engine: string;
+  hypertable: string;
+  spatialIndex: string;
+  executedAt: string;
+  queryTimeMs: number;
+  rowCount: number;
+  sqlPreview: string;
+  rows: TimescaleStationPoint[];
+}
+
 @Injectable({ providedIn: 'root' })
 export class TelemetryStore {
+  private readonly platformId = inject(PLATFORM_ID);
+
   readonly activeTab = signal<ActiveWorkspaceTab>('dashboard');
   readonly selectedRegion = signal<'ALL' | PomeranianRegion>('ALL');
   readonly selectedSource = signal<'ALL' | StationSource>('ALL');
@@ -702,6 +733,18 @@ export class TelemetryStore {
 
   readonly stations = signal<StationNode[]>(buildInitialStations());
   readonly selectedStationCode = signal<string>('aq-ustka-001');
+
+  readonly timescaledbLoading = signal<boolean>(false);
+  readonly timescaledbMeta = signal<TimescaleDbQueryMeta>({
+    engine: 'PostgreSQL 16 + TimescaleDB 2.17 + PostGIS 3.4',
+    hypertable: 'measurements (time_bucket 1h, signature_valid = true)',
+    spatialIndex: 'GIST (stations.location::GEOGRAPHY(POINT, 4326))',
+    executedAt: '2026-11-12T14:00:00.000Z',
+    queryTimeMs: 2.8,
+    rowCount: 9,
+    sqlPreview:
+      'SELECT DISTINCT ON (s.station_code) s.station_id, s.station_code, ST_Y(s.location::geometry) AS lat, ST_X(s.location::geometry) AS lon, m.aqi, m.aqi_category FROM stations s JOIN measurements m ON m.station_id = s.station_id WHERE m.signature_valid = TRUE ORDER BY s.station_code, m.time DESC;',
+  });
 
   readonly wormLogs = signal<WormLogEntry[]>(buildInitialWormChain());
   readonly anomalies = signal<AnomalyRecord[]>(INITIAL_ANOMALIES);
@@ -923,6 +966,35 @@ export class TelemetryStore {
       nextWormLogId: nextLogId,
     });
 
+    const packetVerdictLabel = result.acceptedIntoStorage
+      ? 'ZWERYFIKOWANO Ed25519 + mTLS (OK)'
+      : !result.mtlsValid
+      ? 'ODRZUCONO — BŁĄD CERTYFIKATU mTLS'
+      : !result.signatureValid
+      ? 'NARUSZENIE PODPISU Ed25519 (SPOOFING)'
+      : 'ODRZUCONO — ATAK REPLAY (NONCE)';
+
+    const packetVerdictDetail = result.acceptedIntoStorage
+      ? `Pakiet ${packet.header.nonce} przeszedł pełną weryfikację Ed25519 i mTLS; zapisano w WORM #${result.wormEntry.logId}.`
+      : result.detectedAnomaly?.description ??
+        `Pakiet ${packet.header.nonce} został odrzucony przez weryfikator Zero Trust i zapisany w logu WORM #${result.wormEntry.logId}.`;
+
+    const latestPacketMeta: LastPacketIntegrityMeta = {
+      packetId: `pkt-${result.payloadHash.slice(0, 10)}`,
+      timestamp: nowIso,
+      nonce: packet.header.nonce,
+      algorithm: 'Ed25519',
+      signaturePreview: `${packet.signature.slice(0, 28)}…`,
+      payloadHash: result.payloadHash,
+      signatureValid: result.signatureValid,
+      mtlsValid: result.mtlsValid,
+      nonceUnique: result.nonceUnique,
+      freshnessValid: result.freshnessValid,
+      wormLogId: result.wormEntry.logId,
+      verdictLabel: packetVerdictLabel,
+      verdictDetail: packetVerdictDetail,
+    };
+
     if (result.acceptedIntoStorage) {
       this.usedNonces.add(nonce);
       // Update station telemetry if not quarantined by Level 2 sensor fault
@@ -937,6 +1009,7 @@ export class TelemetryStore {
               ...item,
               lastUpdated: nowIso,
               signatureStatus: 'verified',
+              lastPacket: latestPacketMeta,
             };
           }
           const updatedAqi = calculateAqiIndex(transmittedData);
@@ -951,6 +1024,7 @@ export class TelemetryStore {
             lastUpdated: nowIso,
             historyPm25: nextHistoryPm25,
             historyPm10: nextHistoryPm10,
+            lastPacket: latestPacketMeta,
           };
         })
       );
@@ -959,7 +1033,12 @@ export class TelemetryStore {
       this.stations.update((list) =>
         list.map((item) =>
           item.stationCode === station.stationCode
-            ? { ...item, signatureStatus: 'tampered', lastUpdated: nowIso }
+            ? {
+                ...item,
+                signatureStatus: !result.mtlsValid ? 'expired_cert' : 'tampered',
+                lastUpdated: nowIso,
+                lastPacket: latestPacketMeta,
+              }
             : item
         )
       );
@@ -1018,5 +1097,115 @@ export class TelemetryStore {
       true
     );
     this.wormLogs.update((logs) => [...logs, wormEntry]);
+  }
+
+  async loadStationsFromTimescaleDb(refresh = false): Promise<void> {
+    if (!isPlatformBrowser(this.platformId)) {
+      return;
+    }
+    this.timescaledbLoading.set(true);
+    try {
+      const url = refresh
+        ? '/api/timescaledb/stations?refresh=1'
+        : '/api/timescaledb/stations';
+      const response = await fetch(url, { headers: { Accept: 'application/json' } });
+      if (!response.ok) {
+        return;
+      }
+      const payload = (await response.json()) as TimescaleApiResponse;
+      if (!Array.isArray(payload.rows) || payload.rows.length === 0) {
+        return;
+      }
+
+      this.timescaledbMeta.set({
+        engine: payload.engine,
+        hypertable: payload.hypertable,
+        spatialIndex: payload.spatialIndex,
+        executedAt: payload.executedAt,
+        queryTimeMs: payload.queryTimeMs,
+        rowCount: payload.rowCount,
+        sqlPreview: payload.sqlPreview,
+      });
+
+      const byCode = new Map<string, TimescaleStationPoint>();
+      for (const row of payload.rows) {
+        byCode.set(row.station_code, row);
+      }
+
+      this.stations.update((current) =>
+        current.map((st) => {
+          const row = byCode.get(st.stationCode);
+          if (!row) return st;
+          // Preserve locally simulated Zero Trust tampering marker unless explicit refresh
+          if (!refresh && st.signatureStatus === 'tampered') {
+            return st;
+          }
+          const updatedData: TelemetryData = {
+            pm25: row.pm2_5_ug_m3,
+            pm10: row.pm10_ug_m3,
+            no2: row.no2_ppb,
+            o3: row.o3_ppb,
+            so2: row.so2_ppb,
+            co: row.co_ppm,
+            temp: row.temp_c,
+            hum: row.hum_pct,
+            wind_speed: row.wind_speed_ms,
+            wind_dir: row.wind_dir_deg,
+          };
+          const nextHistoryPm25 = refresh
+            ? [...st.historyPm25.slice(1), row.pm2_5_ug_m3]
+            : st.historyPm25;
+          const nextHistoryPm10 = refresh
+            ? [...st.historyPm10.slice(1), row.pm10_ug_m3]
+            : st.historyPm10;
+
+          return {
+            ...st,
+            location: { lat: row.lat, lon: row.lon },
+            altitudeM: row.altitude_m,
+            latestData: updatedData,
+            aqi: row.aqi,
+            aqiCategory: row.aqi_category,
+            lastUpdated: row.time,
+            signatureStatus: st.source === 'own' ? 'verified' : 'external_api',
+            historyPm25: nextHistoryPm25,
+            historyPm10: nextHistoryPm10,
+            lastPacket: {
+              packetId: `pkt-${row.last_packet_hash.slice(0, 10)}`,
+              timestamp: row.last_verified_ed25519_at || row.time,
+              nonce: row.last_packet_nonce,
+              algorithm: st.source === 'own' ? 'Ed25519' : 'TLS-1.3-REST',
+              signaturePreview: row.last_packet_signature,
+              payloadHash: row.last_packet_hash,
+              signatureValid: row.signature_valid,
+              mtlsValid: true,
+              nonceUnique: true,
+              freshnessValid: true,
+              wormLogId: null,
+              verdictLabel:
+                st.source === 'own'
+                  ? 'ZWERYFIKOWANO Ed25519 + mTLS (OK)'
+                  : 'ZWERYFIKOWANO INGEST TLS 1.3 (PUBLIC API)',
+              verdictDetail:
+                st.source === 'own'
+                  ? 'Odczyt z TimescaleDB potwierdzony podpisem Ed25519 oraz ważnym certyfikatem mTLS.'
+                  : 'Odczyt referencyjny z publicznego API pobrany kanałem HTTPS TLS 1.3 i zapisany w TimescaleDB.',
+            },
+          };
+        })
+      );
+    } catch {
+      // Keep existing local station snapshot when offline
+    } finally {
+      this.timescaledbLoading.set(false);
+    }
+  }
+
+  getStationLastPacketIntegrity(station: StationNode): LastPacketIntegrityMeta {
+    return buildStationLastPacketIntegrity(station, this.wormLogs());
+  }
+
+  getActiveAnomaliesCount(stationCode: string): number {
+    return this.anomalies().filter((a) => a.stationCode === stationCode && !a.isResolved).length;
   }
 }

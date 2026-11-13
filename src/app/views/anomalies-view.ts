@@ -15,12 +15,33 @@ import {
 import { MatIconModule } from '@angular/material/icon';
 import * as React from 'react';
 import { createRoot, Root } from 'react-dom/client';
-import { Cell, Pie, PieChart, Tooltip } from 'recharts';
+import {
+  CartesianGrid,
+  Cell,
+  Line,
+  LineChart,
+  Pie,
+  PieChart,
+  ReferenceLine,
+  Scatter,
+  ScatterChart,
+  Tooltip,
+  XAxis,
+  YAxis,
+  ZAxis,
+} from 'recharts';
+import { ENERGY_SECTOR_GO_RUST_MASTER_PROMPT } from '../core/architecture-blueprints';
 import { TelemetryStore } from '../core/telemetry-store';
 import {
+  AnomalyDailyPoint,
   AnomalyType,
   AnomalyTypeStatSlice,
+  ScatterStationPairId,
+  StationScatterAnalysis,
+  StationScatterPoint,
   computeAnomalyWeeklySummary,
+  computeMonthlyAnomalyTimeline,
+  computeStationCorrelationScatter,
   filterAnomalies,
 } from '../core/zero-trust-engine';
 
@@ -260,6 +281,303 @@ import {
         </div>
       </section>
 
+      <!-- NEW: 30-Day Daily Anomaly Sums LineChart (Recharts) & Sensor Network Instability Periods -->
+      @let timeline = monthlyTimeline();
+      <section class="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-slate-200">
+          <div>
+            <h2 class="text-base font-semibold text-slate-900">
+              Dynamika Anomalii w Czasie — Wykres Liniowy Recharts (Ostatni Miesiąc · Dzienne Sumy)
+            </h2>
+            <p class="text-xs text-slate-500 mt-0.5">
+              Dzienne sumy wykrywanych anomalii z ostatnich 30 dni ({{ timeline.windowLabel }}) wyrenderowane za pomocą Recharts <code class="font-mono text-[11px]">LineChart</code>. Czerwona linia przerywana oznacza próg podwyższonej niestabilności sieci sensorów (≥ {{ timeline.instabilityThreshold }} zdarzenia / dobę).
+            </p>
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              (click)="toggleLineBreakdown()"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 cursor-pointer whitespace-nowrap"
+            >
+              <mat-icon class="!text-sm !w-4 !h-4">show_chart</mat-icon>
+              <span>
+                {{ showLineBreakdown() ? 'Widok: Suma + Typy (4 linie)' : 'Widok: Tylko Suma Dzienna' }}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 3 KPI Cards for 30-Day Instability Analysis -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
+            <div class="text-xs text-slate-500 font-medium">Suma anomalii w ostatnim miesiącu (30 dni)</div>
+            <div class="mt-1.5 flex items-baseline gap-2">
+              <span class="text-2xl font-bold font-mono tabular-nums text-slate-900">
+                {{ timeline.totalMonthAnomalies }}
+              </span>
+              <span class="text-xs font-mono text-slate-500">incydentów łącznie</span>
+            </div>
+            <p class="mt-1 text-xs font-mono text-slate-600 tabular-nums">
+              Średnia dobowa: {{ timeline.averageDaily.toFixed(2) }} zdarzenia / dzień
+            </p>
+          </div>
+
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
+            <div class="text-xs text-slate-500 font-medium">Szczyt niestabilności sieci sensorów</div>
+            <div class="mt-1.5 flex items-baseline gap-2">
+              <span class="text-2xl font-bold font-mono tabular-nums text-rose-700">
+                {{ timeline.peakDay.shortDate }} ({{ timeline.peakDay.total }} zb.)
+              </span>
+              <span class="text-xs font-mono text-slate-500">maksimum dobowe</span>
+            </div>
+            <p class="mt-1 text-xs text-slate-600 truncate" [title]="timeline.peakDay.note">
+              {{ timeline.peakDay.note }}
+            </p>
+          </div>
+
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
+            <div class="text-xs text-slate-500 font-medium">Dni podwyższonej niestabilności (≥ {{ timeline.instabilityThreshold }}/dobę)</div>
+            <div class="mt-1.5 flex items-baseline gap-2">
+              <span class="text-2xl font-bold font-mono tabular-nums text-amber-700">
+                {{ timeline.instabilityDaysCount }} dni
+              </span>
+              <span class="text-xs font-mono text-slate-500">z 30 analizowanych dób</span>
+            </div>
+            <p class="mt-1 text-xs font-mono text-slate-600">
+              3 wyraźne okna niestabilności (19–21.10, 29–30.10, 12.11)
+            </p>
+          </div>
+        </div>
+
+        <!-- Recharts LineChart Host + Legend -->
+        <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/40 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-4 font-mono">
+              <span class="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                <span class="w-3 h-0.5 bg-slate-900 inline-block"></span>
+                <span>Suma dzienna (Total)</span>
+              </span>
+              @if (showLineBreakdown()) {
+                <span class="inline-flex items-center gap-1.5 text-rose-700">
+                  <span class="w-3 h-0.5 bg-rose-600 inline-block"></span>
+                  <span>Spoofing (P2)</span>
+                </span>
+                <span class="inline-flex items-center gap-1.5 text-amber-700">
+                  <span class="w-3 h-0.5 bg-amber-600 inline-block"></span>
+                  <span>Awaria czujnika (P2)</span>
+                </span>
+                <span class="inline-flex items-center gap-1.5 text-sky-700">
+                  <span class="w-3 h-0.5 bg-sky-600 inline-block"></span>
+                  <span>Przestrzenna (P1)</span>
+                </span>
+              }
+            </div>
+            <span class="text-[11px] font-mono text-rose-700">
+              --- Próg niestabilności sieci: ≥ {{ timeline.instabilityThreshold }} anomalie / dzień
+            </span>
+          </div>
+
+          <div class="overflow-x-auto">
+            <div
+              #rechartsLineHost
+              data-testid="recharts-anomaly-line"
+              aria-label="Wykres liniowy Recharts pokazujący dzienne sumy wykrytych anomalii w ostatnim miesiącu"
+              class="min-w-[760px] min-h-[260px] flex items-center justify-center"
+            ></div>
+          </div>
+        </div>
+
+        <!-- Identified Periods of Increased Sensor Network Instability -->
+        <div class="space-y-3">
+          <h3 class="text-xs font-mono uppercase tracking-wider text-slate-500 font-semibold">
+            Zidentyfikowane Okresy Zwiększonej Niestabilności Sieci Sensorów (Ostatnie 30 Dni)
+          </h3>
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            @for (win of timeline.instabilityWindows; track win.id) {
+              <div class="border border-slate-200 rounded-lg p-4 bg-white space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-mono font-bold text-slate-900">{{ win.periodLabel }}</span>
+                  <span class="text-xs font-mono font-semibold text-rose-700 tabular-nums">
+                    Szczyt: {{ win.peakDailyCount }}/dobę (łącznie {{ win.totalEvents }})
+                  </span>
+                </div>
+                <div class="text-xs font-semibold text-slate-800">
+                  {{ win.dominantLabel }}
+                </div>
+                <p class="text-xs text-slate-600 leading-relaxed">
+                  {{ win.rootCause }}
+                </p>
+                <div class="pt-1.5 border-t border-slate-100 text-[11px] font-mono text-slate-500">
+                  Dotknięte stacje: <strong class="text-slate-700">{{ win.affectedStations }}</strong>
+                </div>
+              </div>
+            }
+          </div>
+        </div>
+      </section>
+
+      <!-- Station Correlation Scatter Plot (Recharts) for Visual Spoofing Detection -->
+      @let scatter = scatterAnalysis();
+      <section class="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
+        <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 pb-4 border-b border-slate-200">
+          <div>
+            <h2 class="text-base font-semibold text-slate-900">
+              Korelacja Odczytów Między Stacjami — Wykres Rozrzutu Recharts (Detekcja Spoofingu)
+            </h2>
+            <p class="text-xs text-slate-500 mt-0.5">
+              Zestawienie par odczytów PM2.5 względem stacji odniesienia (oś X) oraz stacji docelowych (oś Y). Punkty znacznie oddalone od linii regresji z odrzuconym podpisem Ed25519 jednoznacznie ujawniają próby spoofingu lub uszkodzenia sensora.
+            </p>
+          </div>
+
+          <div
+            class="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg shrink-0"
+            role="group"
+            aria-label="Wybór pary stacji do wykresu rozrzutu"
+          >
+            @for (opt of scatterPairOptions; track opt.id) {
+              <button
+                type="button"
+                (click)="setScatterPair(opt.id)"
+                [class]="
+                  scatterPairId() === opt.id
+                    ? 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-white text-slate-900 shadow-xs cursor-pointer whitespace-nowrap'
+                    : 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 cursor-pointer whitespace-nowrap'
+                "
+              >
+                <mat-icon class="!text-sm !w-4 !h-4">scatter_plot</mat-icon>
+                <span>{{ opt.label }}</span>
+              </button>
+            }
+          </div>
+        </div>
+
+        <!-- 3 KPI Cards for Scatter Correlation -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
+            <div class="text-xs text-slate-500 font-medium">Korelacja par (Pearson r · z outlierami)</div>
+            <div class="mt-1.5 flex items-baseline gap-2">
+              <span class="text-2xl font-bold font-mono tabular-nums text-slate-900">
+                {{ scatter.pearsonR.toFixed(3) }}
+              </span>
+              <span class="text-xs font-mono text-slate-500">współczynnik r</span>
+            </div>
+            <p class="mt-1 text-xs font-mono text-slate-600 tabular-nums">
+              Model bazowy: y = {{ scatter.slope.toFixed(2) }}x + {{ scatter.intercept.toFixed(1) }} µg/m³
+            </p>
+          </div>
+
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
+            <div class="text-xs text-slate-500 font-medium">Wykryte outliery Spoofing (Poziom 2)</div>
+            <div class="mt-1.5 flex items-baseline gap-2">
+              <span class="text-2xl font-bold font-mono tabular-nums text-rose-700">
+                {{ scatter.spoofingPoints.length }}
+              </span>
+              <span class="text-xs font-mono text-slate-500">punkty poza korelacją</span>
+            </div>
+            <p class="mt-1 text-xs font-mono text-slate-600">
+              Pakiety odrzucone przez weryfikację Ed25519 / replay
+            </p>
+          </div>
+
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
+            <div class="text-xs text-slate-500 font-medium">Maks. odchylenie od modelu (ΔPM2.5)</div>
+            <div class="mt-1.5 flex items-baseline gap-2">
+              <span class="text-2xl font-bold font-mono tabular-nums text-amber-700">
+                {{ scatter.maxResidualPm25.toFixed(1) }} µg/m³
+              </span>
+              <span class="text-xs font-mono text-slate-500">residuum</span>
+            </div>
+            <p class="mt-1 text-xs font-mono text-slate-600 tabular-nums">
+              Przeanalizowano {{ scatter.points.length }} par obserwacji
+            </p>
+          </div>
+        </div>
+
+        <!-- Recharts ScatterChart Host + Legend -->
+        <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/40 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div class="flex flex-wrap items-center gap-4 font-mono">
+              <span class="inline-flex items-center gap-1.5 text-emerald-700 font-medium">
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></span>
+                <span>Normalne ({{ scatter.normalPoints.length }})</span>
+              </span>
+              <span class="inline-flex items-center gap-1.5 text-sky-700 font-medium">
+                <span class="w-2.5 h-2.5 rounded-full bg-sky-600 inline-block"></span>
+                <span>Przestrzenne P1 ({{ scatter.physicalPoints.length }})</span>
+              </span>
+              <span class="inline-flex items-center gap-1.5 text-amber-700 font-medium">
+                <span class="w-2.5 h-2.5 rounded-full bg-amber-600 inline-block"></span>
+                <span>Awaria czujnika P2 ({{ scatter.sensorFaultPoints.length }})</span>
+              </span>
+              <span class="inline-flex items-center gap-1.5 text-rose-700 font-semibold">
+                <span class="w-2.5 h-2.5 rounded-full bg-rose-600 inline-block"></span>
+                <span>Spoofing / MITM P2 ({{ scatter.spoofingPoints.length }})</span>
+              </span>
+            </div>
+            <span class="text-[11px] font-mono text-slate-600">
+              --- Linia korelacji oczekiwanej (stacje zweryfikowane)
+            </span>
+          </div>
+
+          <div class="overflow-x-auto">
+            <div
+              #rechartsScatterHost
+              data-testid="recharts-anomaly-scatter"
+              aria-label="Wykres rozrzutu Recharts pokazujący korelację odczytów PM2.5 między stacjami i outliery spoofingu"
+              class="min-w-[760px] min-h-[310px] flex items-center justify-center"
+            ></div>
+          </div>
+
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pt-2 border-t border-slate-200/80 text-[11px] font-mono text-slate-500">
+            <span>Oś X: {{ scatter.xLabel }}</span>
+            <span>Oś Y: {{ scatter.yLabel }}</span>
+          </div>
+        </div>
+
+        <!-- Detected Outliers Callout Strip -->
+        @let outlierPoints = scatterOutliers();
+        @if (outlierPoints.length > 0) {
+          <div class="space-y-2.5">
+            <h3 class="text-xs font-mono uppercase tracking-wider text-slate-500 font-semibold">
+              Outliery Korelacji Przestrzennej dla Wybranej Pary ({{ outlierPoints.length }})
+            </h3>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              @for (pt of outlierPoints; track pt.id) {
+                <div class="border border-slate-200 rounded-lg p-3.5 bg-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div class="space-y-1">
+                    <div class="flex flex-wrap items-center gap-2 text-xs font-mono">
+                      <span
+                        class="w-2.5 h-2.5 rounded-full shrink-0"
+                        [style.backgroundColor]="pt.colorHex"
+                      ></span>
+                      <span class="font-bold text-slate-900">{{ pt.stationCode }}</span>
+                      <span class="text-slate-400">vs.</span>
+                      <span class="text-slate-600">{{ pt.referenceCode }}</span>
+                      @if (!pt.signatureOk) {
+                        <span class="text-rose-700 font-semibold">· Ed25519 ODRZUCONY</span>
+                      }
+                    </div>
+                    <p class="text-xs font-mono text-slate-600 tabular-nums">
+                      X={{ pt.xPm25.toFixed(1) }} µg/m³ → Y=<strong>{{ pt.yPm25.toFixed(1) }} µg/m³</strong>
+                      (model: {{ pt.expectedYPm25.toFixed(1) }}, Δ={{ pt.residualPm25.toFixed(1) }} µg/m³)
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    (click)="filterByScatterStation(pt.stationCode)"
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold border border-slate-200 rounded-md bg-slate-50 hover:bg-slate-100 text-slate-800 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <mat-icon class="!text-sm !w-4 !h-4">search</mat-icon>
+                    <span>Filtruj w rejestrze</span>
+                  </button>
+                </div>
+              }
+            </div>
+          </div>
+        }
+      </section>
+
       <!-- Level 1: Spatial Correlation Matrix Table (spatial_correlations) -->
       <section class="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div class="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -445,6 +763,40 @@ import {
           </div>
         }
       </section>
+
+      <!-- Generator / Master Prompt for Energy Sector (Go + Rust + UI/UX) -->
+      <section
+        data-testid="energy-master-prompt-card"
+        class="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+      >
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-200">
+          <div>
+            <p class="text-xs font-mono text-sky-700 font-semibold">
+              Transfer Architektury Zero Trust → Sektor Energetyczny (Smart Grid / GPZ / OZE / SCADA)
+            </p>
+            <h2 class="text-base font-bold text-slate-900 mt-0.5">
+              Master Prompt dla Sektora Energetycznego — Nowy System i UI/UX w Go (Golang) oraz Rust
+            </h2>
+            <p class="text-xs text-slate-500 mt-0.5">
+              Kompletny prompt inżynierski do wygenerowania analogicznego systemu Zero Trust (Ed25519 + mTLS + WORM + Dwupoziomowa Detekcja Anomalii FDI / PMU / IEC 61850 + Kokpit Dyspozytorski UI/UX) w językach Rust i Go.
+            </p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              (click)="copyEnergyMasterPrompt()"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer whitespace-nowrap"
+            >
+              <mat-icon class="!text-sm !w-4 !h-4">
+                {{ promptCopied() ? 'check' : 'content_copy' }}
+              </mat-icon>
+              <span>{{ promptCopied() ? 'Skopiowano Master Prompt' : 'Kopiuj Master Prompt (Go + Rust)' }}</span>
+            </button>
+          </div>
+        </div>
+
+        <pre class="p-4 bg-slate-900 text-slate-100 rounded-lg text-xs font-mono overflow-x-auto leading-relaxed max-h-[380px]">{{ energyMasterPrompt }}</pre>
+      </section>
     </div>
   `,
 })
@@ -455,14 +807,53 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
   @ViewChild('rechartsPieHost', { static: false })
   rechartsPieHost?: ElementRef<HTMLDivElement>;
 
-  private reactRoot: Root | null = null;
+  @ViewChild('rechartsLineHost', { static: false })
+  rechartsLineHost?: ElementRef<HTMLDivElement>;
+
+  @ViewChild('rechartsScatterHost', { static: false })
+  rechartsScatterHost?: ElementRef<HTMLDivElement>;
+
+  private reactPieRoot: Root | null = null;
+  private reactLineRoot: Root | null = null;
+  private reactScatterRoot: Root | null = null;
 
   readonly levelFilter = signal<'ALL' | 1 | 2>('ALL');
   readonly typeFilter = signal<'ALL' | AnomalyType>('ALL');
   readonly searchQuery = signal<string>('');
+  readonly showLineBreakdown = signal<boolean>(true);
+  readonly scatterPairId = signal<ScatterStationPairId>('ALL_VS_USTKA');
+  readonly promptCopied = signal<boolean>(false);
+
+  readonly scatterPairOptions: readonly { id: ScatterStationPairId; label: string }[] = [
+    { id: 'ALL_VS_USTKA', label: 'Wszystkie vs. Tło Ustki' },
+    { id: 'USTKA_VS_GDANSK', label: 'Ustka ↔ Gdańsk' },
+    { id: 'USTKA_VS_SLUPSK', label: 'Ustka ↔ Słupsk' },
+    { id: 'GDANSK_EDGE_VS_GIOS', label: 'Gdańsk Edge ↔ GIOŚ' },
+  ];
+
+  readonly energyMasterPrompt = ENERGY_SECTOR_GO_RUST_MASTER_PROMPT;
 
   readonly weeklySummary = computed(() => {
     return computeAnomalyWeeklySummary(this.store.anomalies());
+  });
+
+  readonly monthlyTimeline = computed(() => {
+    return computeMonthlyAnomalyTimeline(this.store.anomalies());
+  });
+
+  readonly scatterAnalysis = computed(() => {
+    return computeStationCorrelationScatter(
+      this.store.stations(),
+      this.store.anomalies(),
+      this.scatterPairId()
+    );
+  });
+
+  readonly scatterOutliers = computed(() => {
+    const analysis = this.scatterAnalysis();
+    return [...analysis.spoofingPoints, ...analysis.sensorFaultPoints, ...analysis.physicalPoints].sort(
+      (a, b) => b.residualPm25 - a.residualPm25
+    );
   });
 
   readonly filteredAnomalies = computed(() => {
@@ -479,19 +870,53 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
       const activeType = this.typeFilter();
       this.renderRechartsPie(slices, activeType);
     });
+
+    effect(() => {
+      const timeline = this.monthlyTimeline();
+      const showBreakdown = this.showLineBreakdown();
+      this.renderRechartsLine(timeline.days, timeline.instabilityThreshold, showBreakdown);
+    });
+
+    effect(() => {
+      const scatter = this.scatterAnalysis();
+      this.renderRechartsScatter(scatter);
+    });
   }
 
   ngAfterViewInit(): void {
-    if (isPlatformBrowser(this.platformId) && this.rechartsPieHost?.nativeElement) {
-      this.reactRoot = createRoot(this.rechartsPieHost.nativeElement);
-      this.renderRechartsPie(this.weeklySummary().slices, this.typeFilter());
+    if (isPlatformBrowser(this.platformId)) {
+      if (this.rechartsPieHost?.nativeElement) {
+        this.reactPieRoot = createRoot(this.rechartsPieHost.nativeElement);
+        this.renderRechartsPie(this.weeklySummary().slices, this.typeFilter());
+      }
+      if (this.rechartsLineHost?.nativeElement) {
+        this.reactLineRoot = createRoot(this.rechartsLineHost.nativeElement);
+        const timeline = this.monthlyTimeline();
+        this.renderRechartsLine(
+          timeline.days,
+          timeline.instabilityThreshold,
+          this.showLineBreakdown()
+        );
+      }
+      if (this.rechartsScatterHost?.nativeElement) {
+        this.reactScatterRoot = createRoot(this.rechartsScatterHost.nativeElement);
+        this.renderRechartsScatter(this.scatterAnalysis());
+      }
     }
   }
 
   ngOnDestroy(): void {
-    if (this.reactRoot) {
-      this.reactRoot.unmount();
-      this.reactRoot = null;
+    if (this.reactPieRoot) {
+      this.reactPieRoot.unmount();
+      this.reactPieRoot = null;
+    }
+    if (this.reactLineRoot) {
+      this.reactLineRoot.unmount();
+      this.reactLineRoot = null;
+    }
+    if (this.reactScatterRoot) {
+      this.reactScatterRoot.unmount();
+      this.reactScatterRoot = null;
     }
   }
 
@@ -499,7 +924,7 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
     slices: AnomalyTypeStatSlice[],
     activeType: 'ALL' | AnomalyType
   ): void {
-    if (!this.reactRoot) return;
+    if (!this.reactPieRoot) return;
 
     const chartData = slices.map((s) => ({
       name: s.shortLabel,
@@ -534,7 +959,14 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
         paddingAngle: 2,
         isAnimationActive: false,
         labelLine: false,
-        label: (props: { cx?: number; cy?: number; midAngle?: number; innerRadius?: number; outerRadius?: number; percent?: number }) => {
+        label: (props: {
+          cx?: number;
+          cy?: number;
+          midAngle?: number;
+          innerRadius?: number;
+          outerRadius?: number;
+          percent?: number;
+        }) => {
           const cx = props.cx ?? 115;
           const cy = props.cy ?? 110;
           const midAngle = props.midAngle ?? 0;
@@ -591,7 +1023,370 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
       tooltipElement
     );
 
-    this.reactRoot.render(chartElement);
+    this.reactPieRoot.render(chartElement);
+  }
+
+  private renderRechartsLine(
+    days: AnomalyDailyPoint[],
+    instabilityThreshold: number,
+    showBreakdown: boolean
+  ): void {
+    if (!this.reactLineRoot) return;
+
+    const gridElement = React.createElement(CartesianGrid, {
+      strokeDasharray: '3 3',
+      stroke: '#e2e8f0',
+      vertical: false,
+    });
+
+    const xAxisElement = React.createElement(
+      XAxis as unknown as React.ComponentType<Record<string, unknown>>,
+      {
+        dataKey: 'shortDate',
+        tick: { fontSize: 10, fontFamily: 'JetBrains Mono, monospace', fill: '#64748b' },
+        axisLine: { stroke: '#cbd5e1' },
+        tickLine: { stroke: '#cbd5e1' },
+        interval: 1,
+      }
+    );
+
+    const yAxisElement = React.createElement(
+      YAxis as unknown as React.ComponentType<Record<string, unknown>>,
+      {
+        allowDecimals: false,
+        domain: [0, 'auto'],
+        tick: { fontSize: 11, fontFamily: 'JetBrains Mono, monospace', fill: '#64748b' },
+        axisLine: { stroke: '#cbd5e1' },
+        tickLine: { stroke: '#cbd5e1' },
+        width: 32,
+      }
+    );
+
+    const thresholdLineElement = React.createElement(
+      ReferenceLine as unknown as React.ComponentType<Record<string, unknown>>,
+      {
+        y: instabilityThreshold,
+        stroke: '#e11d48',
+        strokeDasharray: '4 4',
+        strokeWidth: 1.5,
+      }
+    );
+
+    const tooltipElement = React.createElement(Tooltip, {
+      formatter: (value: unknown, name: unknown) => [`${String(value)} zdarzeń`, String(name)],
+      labelFormatter: (label: unknown) => `Data: ${String(label)}.2026`,
+      contentStyle: {
+        backgroundColor: '#0f172a',
+        border: '1px solid #334155',
+        borderRadius: '8px',
+        color: '#f8fafc',
+        fontSize: '11px',
+        fontFamily: 'JetBrains Mono, monospace',
+      },
+      itemStyle: { color: '#f8fafc' },
+    });
+
+    const totalLine = React.createElement(
+      Line as unknown as React.ComponentType<Record<string, unknown>>,
+      {
+        key: 'line-total',
+        type: 'monotone',
+        dataKey: 'total',
+        name: 'Suma dzienna',
+        stroke: '#0f172a',
+        strokeWidth: 2.5,
+        dot: { r: 3, fill: '#0f172a', strokeWidth: 1, stroke: '#ffffff' },
+        activeDot: { r: 5, fill: '#e11d48' },
+        isAnimationActive: false,
+      }
+    );
+
+    const children: React.ReactNode[] = [
+      gridElement,
+      xAxisElement,
+      yAxisElement,
+      thresholdLineElement,
+      tooltipElement,
+      totalLine,
+    ];
+
+    if (showBreakdown) {
+      children.push(
+        React.createElement(
+          Line as unknown as React.ComponentType<Record<string, unknown>>,
+          {
+            key: 'line-spoofing',
+            type: 'monotone',
+            dataKey: 'spoofing',
+            name: 'Spoofing (P2)',
+            stroke: '#e11d48',
+            strokeWidth: 1.75,
+            dot: false,
+            isAnimationActive: false,
+          }
+        ),
+        React.createElement(
+          Line as unknown as React.ComponentType<Record<string, unknown>>,
+          {
+            key: 'line-fault',
+            type: 'monotone',
+            dataKey: 'sensorFault',
+            name: 'Awaria czujnika (P2)',
+            stroke: '#d97706',
+            strokeWidth: 1.75,
+            dot: false,
+            isAnimationActive: false,
+          }
+        ),
+        React.createElement(
+          Line as unknown as React.ComponentType<Record<string, unknown>>,
+          {
+            key: 'line-physical',
+            type: 'monotone',
+            dataKey: 'physical',
+            name: 'Przestrzenna (P1)',
+            stroke: '#0284c7',
+            strokeWidth: 1.5,
+            dot: false,
+            isAnimationActive: false,
+          }
+        )
+      );
+    }
+
+    const lineChartElement = React.createElement(
+      LineChart,
+      {
+        width: 820,
+        height: 250,
+        data: days,
+        margin: { top: 12, right: 20, left: 4, bottom: 8 },
+      },
+      ...children
+    );
+
+    this.reactLineRoot.render(lineChartElement);
+  }
+
+  private renderRechartsScatter(analysis: StationScatterAnalysis): void {
+    if (!this.reactScatterRoot) return;
+
+    const gridElement = React.createElement(CartesianGrid, {
+      strokeDasharray: '3 3',
+      stroke: '#e2e8f0',
+    });
+
+    const xAxisElement = React.createElement(
+      XAxis as unknown as React.ComponentType<Record<string, unknown>>,
+      {
+        type: 'number',
+        dataKey: 'xPm25',
+        name: 'Referencja X',
+        domain: [analysis.regressionSegment[0].x, analysis.xDomainMax],
+        tickCount: 6,
+        tick: { fontSize: 11, fontFamily: 'JetBrains Mono, monospace', fill: '#64748b' },
+        axisLine: { stroke: '#cbd5e1' },
+        tickLine: { stroke: '#cbd5e1' },
+      }
+    );
+
+    const yAxisElement = React.createElement(
+      YAxis as unknown as React.ComponentType<Record<string, unknown>>,
+      {
+        type: 'number',
+        dataKey: 'yPm25',
+        name: 'Stacja Y',
+        domain: [0, analysis.yDomainMax],
+        tickCount: 6,
+        allowDecimals: false,
+        tick: { fontSize: 11, fontFamily: 'JetBrains Mono, monospace', fill: '#64748b' },
+        axisLine: { stroke: '#cbd5e1' },
+        tickLine: { stroke: '#cbd5e1' },
+        width: 44,
+      }
+    );
+
+    const zAxisElement = React.createElement(
+      ZAxis as unknown as React.ComponentType<Record<string, unknown>>,
+      {
+        type: 'number',
+        dataKey: 'zSize',
+        range: [55, 220],
+      }
+    );
+
+    const regressionLineElement = React.createElement(
+      ReferenceLine as unknown as React.ComponentType<Record<string, unknown>>,
+      {
+        segment: analysis.regressionSegment,
+        stroke: '#0f172a',
+        strokeDasharray: '5 4',
+        strokeWidth: 1.5,
+      }
+    );
+
+    const tooltipElement = React.createElement(Tooltip, {
+      cursor: { strokeDasharray: '3 3', stroke: '#94a3b8' },
+      content: (tooltipProps: {
+        active?: boolean;
+        payload?: readonly { payload?: StationScatterPoint }[];
+      }) => {
+        if (!tooltipProps.active || !tooltipProps.payload || tooltipProps.payload.length === 0) {
+          return null;
+        }
+        const pt = tooltipProps.payload[0]?.payload;
+        if (!pt) return null;
+        return React.createElement(
+          'div',
+          {
+            style: {
+              backgroundColor: '#0f172a',
+              border: '1px solid #334155',
+              borderRadius: '8px',
+              padding: '8px 10px',
+              color: '#f8fafc',
+              fontSize: '11px',
+              fontFamily: 'JetBrains Mono, monospace',
+              maxWidth: '280px',
+            },
+          },
+          React.createElement(
+            'div',
+            { style: { fontWeight: 700, marginBottom: '4px', color: '#ffffff' } },
+            `${pt.stationCode} · ${pt.categoryLabel}`
+          ),
+          React.createElement(
+            'div',
+            { style: { color: '#cbd5e1' } },
+            `Ref (${pt.referenceCode}): ${pt.xPm25.toFixed(1)} µg/m³`
+          ),
+          React.createElement(
+            'div',
+            { style: { color: '#ffffff' } },
+            `Odczyt (${pt.stationCode}): ${pt.yPm25.toFixed(1)} µg/m³`
+          ),
+          React.createElement(
+            'div',
+            { style: { color: '#fbbf24' } },
+            `Model: ${pt.expectedYPm25.toFixed(1)} · Δ = ${pt.residualPm25.toFixed(1)} µg/m³`
+          ),
+          React.createElement(
+            'div',
+            { style: { color: pt.signatureOk ? '#34d399' : '#fb7185', marginTop: '3px' } },
+            `Podpis Ed25519: ${pt.signatureOk ? 'POPRAWNY' : 'ODRZUCONY (SPOOFING)'}`
+          )
+        );
+      },
+    });
+
+    const handleScatterClick = (entry: { payload?: StationScatterPoint } & Partial<StationScatterPoint>) => {
+      const code = entry?.payload?.stationCode ?? entry?.stationCode;
+      if (code) {
+        this.filterByScatterStation(code);
+      }
+    };
+
+    const normalScatter = React.createElement(
+      Scatter as unknown as React.ComponentType<Record<string, unknown>>,
+      {
+        key: 'scatter-normal',
+        name: 'Normalne (zgodne)',
+        data: analysis.normalPoints,
+        fill: '#10b981',
+        fillOpacity: 0.78,
+        stroke: '#ffffff',
+        strokeWidth: 1,
+        isAnimationActive: false,
+        onClick: handleScatterClick,
+      }
+    );
+
+    const physicalScatter = React.createElement(
+      Scatter as unknown as React.ComponentType<Record<string, unknown>>,
+      {
+        key: 'scatter-physical',
+        name: 'Przestrzenne (P1)',
+        data: analysis.physicalPoints,
+        fill: '#0284c7',
+        fillOpacity: 0.9,
+        stroke: '#ffffff',
+        strokeWidth: 1.5,
+        isAnimationActive: false,
+        onClick: handleScatterClick,
+      }
+    );
+
+    const faultScatter = React.createElement(
+      Scatter as unknown as React.ComponentType<Record<string, unknown>>,
+      {
+        key: 'scatter-fault',
+        name: 'Awaria czujnika (P2)',
+        data: analysis.sensorFaultPoints,
+        fill: '#d97706',
+        fillOpacity: 0.95,
+        stroke: '#ffffff',
+        strokeWidth: 1.5,
+        isAnimationActive: false,
+        onClick: handleScatterClick,
+      }
+    );
+
+    const spoofingScatter = React.createElement(
+      Scatter as unknown as React.ComponentType<Record<string, unknown>>,
+      {
+        key: 'scatter-spoofing',
+        name: 'Spoofing / MITM (P2)',
+        data: analysis.spoofingPoints,
+        fill: '#e11d48',
+        fillOpacity: 1,
+        stroke: '#881337',
+        strokeWidth: 2,
+        isAnimationActive: false,
+        onClick: handleScatterClick,
+      }
+    );
+
+    const scatterChartElement = React.createElement(
+      ScatterChart,
+      {
+        width: 820,
+        height: 300,
+        margin: { top: 18, right: 28, bottom: 18, left: 8 },
+      },
+      gridElement,
+      xAxisElement,
+      yAxisElement,
+      zAxisElement,
+      regressionLineElement,
+      tooltipElement,
+      normalScatter,
+      physicalScatter,
+      faultScatter,
+      spoofingScatter
+    );
+
+    this.reactScatterRoot.render(scatterChartElement);
+  }
+
+  setScatterPair(pairId: ScatterStationPairId): void {
+    this.scatterPairId.set(pairId);
+  }
+
+  filterByScatterStation(stationCode: string): void {
+    this.levelFilter.set('ALL');
+    this.typeFilter.set('ALL');
+    this.searchQuery.set(stationCode);
+  }
+
+  toggleLineBreakdown(): void {
+    this.showLineBreakdown.update((v) => !v);
+  }
+
+  copyEnergyMasterPrompt(): void {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(this.energyMasterPrompt).catch(() => undefined);
+    }
+    this.promptCopied.set(true);
   }
 
   setLevelFilter(level: 'ALL' | 1 | 2): void {
@@ -627,6 +1422,7 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
     this.searchQuery.set('');
   }
 }
+
 
 
 

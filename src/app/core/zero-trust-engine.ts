@@ -40,6 +40,22 @@ export interface SignedTelemetryPayload {
   mtlsValid: boolean;
 }
 
+export interface LastPacketIntegrityMeta {
+  packetId: string;
+  timestamp: string;
+  nonce: string;
+  algorithm: 'Ed25519' | 'TLS-1.3-REST';
+  signaturePreview: string;
+  payloadHash: string;
+  signatureValid: boolean;
+  mtlsValid: boolean;
+  nonceUnique: boolean;
+  freshnessValid: boolean;
+  wormLogId: number | null;
+  verdictLabel: string;
+  verdictDetail: string;
+}
+
 export interface StationNode {
   stationId: string;
   stationCode: string;
@@ -62,6 +78,7 @@ export interface StationNode {
   historyPm10: number[];
   spatialCorrelationToUstka: number;
   distanceToUstkaKm: number;
+  lastPacket?: LastPacketIntegrityMeta;
 }
 
 export interface WormLogEntry {
@@ -820,5 +837,744 @@ export function filterAnomalies(
     return searchableText.includes(q);
   });
 }
+
+export interface AnomalyDailyPoint {
+  date: string;
+  shortDate: string;
+  total: number;
+  spoofing: number;
+  sensorFault: number;
+  physical: number;
+  isInstabilityPeak: boolean;
+  instabilityNote?: string;
+}
+
+export interface InstabilityWindowSummary {
+  id: string;
+  periodLabel: string;
+  daysCount: number;
+  totalEvents: number;
+  peakDailyCount: number;
+  dominantType: AnomalyType;
+  dominantLabel: string;
+  rootCause: string;
+  affectedStations: string;
+}
+
+export interface AnomalyMonthlyTimelineSummary {
+  windowLabel: string;
+  days: AnomalyDailyPoint[];
+  totalMonthAnomalies: number;
+  averageDaily: number;
+  instabilityThreshold: number;
+  instabilityDaysCount: number;
+  peakDay: {
+    date: string;
+    shortDate: string;
+    total: number;
+    note: string;
+  };
+  instabilityWindows: InstabilityWindowSummary[];
+}
+
+const HISTORICAL_30D_BASELINE: {
+  date: string;
+  spoofing: number;
+  sensorFault: number;
+  physical: number;
+  note?: string;
+}[] = [
+  { date: '2026-10-14', spoofing: 0, sensorFault: 0, physical: 1 },
+  { date: '2026-10-15', spoofing: 0, sensorFault: 1, physical: 0 },
+  { date: '2026-10-16', spoofing: 0, sensorFault: 0, physical: 0 },
+  { date: '2026-10-17', spoofing: 1, sensorFault: 0, physical: 0 },
+  { date: '2026-10-18', spoofing: 0, sensorFault: 1, physical: 1 },
+  {
+    date: '2026-10-19',
+    spoofing: 0,
+    sensorFault: 2,
+    physical: 1,
+    note: 'Sztorm bałtycki (9°B): kondensacja aerozolu solnego w czerpniach Ustka i Sopot',
+  },
+  {
+    date: '2026-10-20',
+    spoofing: 1,
+    sensorFault: 3,
+    physical: 1,
+    note: 'Szczyt niestabilności środowiskowej: dryft optyczny 3 sensorów SPS30 + 1 błąd mTLS po resecie zasilania',
+  },
+  {
+    date: '2026-10-21',
+    spoofing: 0,
+    sensorFault: 2,
+    physical: 1,
+    note: 'Dogaszanie dryftu wilgotnościowego po sztormie (automatyczna kalibracja grzałek)',
+  },
+  { date: '2026-10-22', spoofing: 0, sensorFault: 1, physical: 0 },
+  { date: '2026-10-23', spoofing: 0, sensorFault: 0, physical: 0 },
+  { date: '2026-10-24', spoofing: 0, sensorFault: 0, physical: 1 },
+  { date: '2026-10-25', spoofing: 0, sensorFault: 1, physical: 0 },
+  { date: '2026-10-26', spoofing: 0, sensorFault: 0, physical: 0 },
+  { date: '2026-10-27', spoofing: 1, sensorFault: 0, physical: 0 },
+  { date: '2026-10-28', spoofing: 0, sensorFault: 0, physical: 1 },
+  {
+    date: '2026-10-29',
+    spoofing: 2,
+    sensorFault: 1,
+    physical: 0,
+    note: 'Początek skoordynowanego skanowania portu 8883 i prób Replay MQTT w Trójmieście',
+  },
+  {
+    date: '2026-10-30',
+    spoofing: 3,
+    sensorFault: 1,
+    physical: 0,
+    note: 'Kulminacja prób wstrzyknięcia fałszywych pakietów JSON bez klucza Ed25519 (Gdańsk / Gdynia)',
+  },
+  { date: '2026-10-31', spoofing: 1, sensorFault: 0, physical: 1 },
+  { date: '2026-11-01', spoofing: 0, sensorFault: 0, physical: 1 },
+  { date: '2026-11-02', spoofing: 0, sensorFault: 1, physical: 0 },
+  { date: '2026-11-03', spoofing: 0, sensorFault: 0, physical: 0 },
+  { date: '2026-11-04', spoofing: 1, sensorFault: 0, physical: 1 },
+  { date: '2026-11-05', spoofing: 0, sensorFault: 1, physical: 0 },
+  // 2026-11-06 .. 2026-11-12 are populated dynamically from live AnomalyRecord[]
+  { date: '2026-11-06', spoofing: 0, sensorFault: 0, physical: 0 },
+  { date: '2026-11-07', spoofing: 0, sensorFault: 0, physical: 0 },
+  { date: '2026-11-08', spoofing: 0, sensorFault: 0, physical: 0 },
+  { date: '2026-11-09', spoofing: 0, sensorFault: 0, physical: 0 },
+  { date: '2026-11-10', spoofing: 0, sensorFault: 0, physical: 0 },
+  { date: '2026-11-11', spoofing: 0, sensorFault: 0, physical: 0 },
+  {
+    date: '2026-11-12',
+    spoofing: 0,
+    sensorFault: 0,
+    physical: 0,
+    note: 'Bieżąca doba pomiarowa: incydent MITM w Gdańsku, dryft w Gdyni i inwersja w Słupsku',
+  },
+];
+
+/**
+ * Computes a 30-day daily anomaly time series (2026-10-14 to 2026-11-12) combining historical
+ * Pomeranian network telemetry with live anomalies from the recent 7-day store.
+ */
+export function computeMonthlyAnomalyTimeline(
+  anomalies: AnomalyRecord[]
+): AnomalyMonthlyTimelineSummary {
+  const instabilityThreshold = 3;
+
+  const byDateMap = new Map<
+    string,
+    { spoofing: number; sensorFault: number; physical: number; note?: string }
+  >();
+
+  for (const row of HISTORICAL_30D_BASELINE) {
+    byDateMap.set(row.date, {
+      spoofing: row.spoofing,
+      sensorFault: row.sensorFault,
+      physical: row.physical,
+      note: row.note,
+    });
+  }
+
+  for (const anom of anomalies) {
+    const dayKey = anom.time.slice(0, 10);
+    const existing = byDateMap.get(dayKey);
+    if (existing) {
+      if (anom.type === 'spoofing') existing.spoofing += 1;
+      else if (anom.type === 'sensor_fault') existing.sensorFault += 1;
+      else existing.physical += 1;
+    }
+  }
+
+  const days: AnomalyDailyPoint[] = HISTORICAL_30D_BASELINE.map((base) => {
+    const entry = byDateMap.get(base.date) ?? {
+      spoofing: 0,
+      sensorFault: 0,
+      physical: 0,
+    };
+    const total = entry.spoofing + entry.sensorFault + entry.physical;
+    const [, mm, dd] = base.date.split('-');
+    return {
+      date: base.date,
+      shortDate: `${dd}.${mm}`,
+      total,
+      spoofing: entry.spoofing,
+      sensorFault: entry.sensorFault,
+      physical: entry.physical,
+      isInstabilityPeak: total >= instabilityThreshold,
+      instabilityNote: entry.note,
+    };
+  });
+
+  const totalMonthAnomalies = days.reduce((acc, d) => acc + d.total, 0);
+  const averageDaily = Number((totalMonthAnomalies / Math.max(1, days.length)).toFixed(2));
+  const instabilityDaysCount = days.filter((d) => d.isInstabilityPeak).length;
+
+  let peakPoint = days[0];
+  for (const d of days) {
+    if (d.total >= peakPoint.total) {
+      peakPoint = d;
+    }
+  }
+
+  const dec12Total = byDateMap.get('2026-11-12');
+  const nov12Count = dec12Total
+    ? dec12Total.spoofing + dec12Total.sensorFault + dec12Total.physical
+    : 3;
+
+  const instabilityWindows: InstabilityWindowSummary[] = [
+    {
+      id: 'win-oct-storm',
+      periodLabel: '19.10 — 21.10.2026',
+      daysCount: 3,
+      totalEvents: 11,
+      peakDailyCount: 5,
+      dominantType: 'sensor_fault',
+      dominantLabel: 'Awaria / Dryft Czujnika (Poziom 2)',
+      rootCause:
+        'Sztorm bałtycki (wiatr NW 24 m/s, wilgotność >95%) wywołał kondensację pary i aerozolu solnego w komorach optycznych SPS30.',
+      affectedStations: 'aq-ustka-001, aq-sopot-001, aq-gdynia-001',
+    },
+    {
+      id: 'win-oct-spoof',
+      periodLabel: '29.10 — 30.10.2026',
+      daysCount: 2,
+      totalEvents: 7,
+      peakDailyCount: 4,
+      dominantType: 'spoofing',
+      dominantLabel: 'Spoofing / Ataki mTLS i Ed25519 (Poziom 2)',
+      rootCause:
+        'Skoordynowana próba publikacji sfałszowanych ramek JSON i ataków Replay na broker MQTT (:8883) odrzucona przez weryfikator Ed25519.',
+      affectedStations: 'aq-gdansk-001, aq-gdynia-001',
+    },
+    {
+      id: 'win-nov-current',
+      periodLabel: '12.11.2026 (Bieżąca doba)',
+      daysCount: 1,
+      totalEvents: nov12Count,
+      peakDailyCount: nov12Count,
+      dominantType: 'spoofing',
+      dominantLabel: 'Mieszany: MITM Spoofing + Dryft + Smog (P1/P2)',
+      rootCause:
+        'Wykryta próba manipulacji PM2.5 w tranzycie (Gdańsk), przejściowy dryft wilgotnościowy (Gdynia) oraz epizod niskiej emisji (Słupsk).',
+      affectedStations: 'aq-gdansk-001, aq-gdynia-001, aq-slupsk-002',
+    },
+  ];
+
+  return {
+    windowLabel: '2026-10-14 — 2026-11-12 (30 dni)',
+    days,
+    totalMonthAnomalies,
+    averageDaily,
+    instabilityThreshold,
+    instabilityDaysCount,
+    peakDay: {
+      date: peakPoint.date,
+      shortDate: peakPoint.shortDate,
+      total: peakPoint.total,
+      note:
+        peakPoint.instabilityNote ??
+        'Okres podwyższonej niestabilności sieci sensorów w województwie pomorskim',
+    },
+    instabilityWindows,
+  };
+}
+
+export type AqiVisualTier =
+  | 'very_good'
+  | 'good'
+  | 'moderate'
+  | 'sufficient'
+  | 'bad'
+  | 'tampered';
+
+export interface AqiMapVisualStyle {
+  tier: AqiVisualTier;
+  hexColor: string;
+  borderHex: string;
+  badgeBgHex: string;
+  textColorHex: string;
+  label: string;
+  shortLabel: string;
+}
+
+export interface TimescaleStationPoint {
+  station_id: string;
+  station_code: string;
+  station_name: string;
+  region: PomeranianRegion;
+  source: StationSource;
+  lat: number;
+  lon: number;
+  altitude_m: number;
+  time: string;
+  pm2_5_ug_m3: number;
+  pm10_ug_m3: number;
+  no2_ppb: number;
+  o3_ppb: number;
+  so2_ppb: number;
+  co_ppm: number;
+  temp_c: number;
+  hum_pct: number;
+  wind_speed_ms: number;
+  wind_dir_deg: number;
+  aqi: number;
+  aqi_category: StationNode['aqiCategory'];
+  signature_valid: boolean;
+  last_packet_nonce: string;
+  last_packet_signature: string;
+  last_packet_hash: string;
+  last_verified_ed25519_at: string;
+  active_anomalies_24h: number;
+}
+
+/**
+ * Returns deterministic air-quality color coding and Zero Trust badge styling for map markers.
+ */
+export function getAqiMapVisualStyle(
+  aqi: number,
+  signatureStatus: StationNode['signatureStatus']
+): AqiMapVisualStyle {
+  if (signatureStatus === 'tampered' || signatureStatus === 'expired_cert') {
+    return {
+      tier: 'tampered',
+      hexColor: '#e11d48',
+      borderHex: '#881337',
+      badgeBgHex: '#fff1f2',
+      textColorHex: '#9f1239',
+      label: 'Naruszenie Ed25519 / Spoofing',
+      shortLabel: 'SPOOF',
+    };
+  }
+
+  if (aqi <= 25) {
+    return {
+      tier: 'very_good',
+      hexColor: '#059669',
+      borderHex: '#064e3b',
+      badgeBgHex: '#ecfdf5',
+      textColorHex: '#065f46',
+      label: 'Bardzo dobry',
+      shortLabel: 'BDB',
+    };
+  }
+
+  if (aqi <= 50) {
+    return {
+      tier: 'good',
+      hexColor: '#16a34a',
+      borderHex: '#14532d',
+      badgeBgHex: '#f0fdf4',
+      textColorHex: '#166534',
+      label: 'Dobry',
+      shortLabel: 'DB',
+    };
+  }
+
+  if (aqi <= 75) {
+    return {
+      tier: 'moderate',
+      hexColor: '#d97706',
+      borderHex: '#78350f',
+      badgeBgHex: '#fffbeb',
+      textColorHex: '#92400e',
+      label: 'Umiarkowany',
+      shortLabel: 'UM',
+    };
+  }
+
+  if (aqi <= 100) {
+    return {
+      tier: 'sufficient',
+      hexColor: '#ea580c',
+      borderHex: '#7c2d12',
+      badgeBgHex: '#fff7ed',
+      textColorHex: '#9a3412',
+      label: 'Dostateczny',
+      shortLabel: 'DST',
+    };
+  }
+
+  return {
+    tier: 'bad',
+    hexColor: '#dc2626',
+    borderHex: '#7f1d1d',
+    badgeBgHex: '#fef2f2',
+    textColorHex: '#991b1b',
+    label: 'Zły / Alarm',
+    shortLabel: 'ZŁY',
+  };
+}
+
+/**
+ * Resolves deterministic last-packet signature integrity metadata for a station node.
+ * Prefers explicitly captured packet verification metadata when present, otherwise derives
+ * canonical Ed25519 / TLS 1.3 verification metadata linked to the WORM log chain.
+ */
+export function buildStationLastPacketIntegrity(
+  station: StationNode,
+  wormLogs: readonly WormLogEntry[] = []
+): LastPacketIntegrityMeta {
+  if (station.lastPacket) {
+    return station.lastPacket;
+  }
+
+  const matchingWorm = [...wormLogs]
+    .reverse()
+    .find((entry) => entry.stationCode === station.stationCode);
+
+  const nonceSuffix = station.stationCode.replace(/[^a-z0-9]/gi, '').slice(-6);
+  const nonce = `n-${nonceSuffix}-${computeDeterministicHash256(
+    `${station.stationCode}:${station.lastUpdated}`
+  ).slice(0, 6)}`;
+
+  const header: TelemetryHeader = {
+    sensorId: `${station.stationCode}-sps30`,
+    stationCode: station.stationCode,
+    region: station.region,
+    location: station.location,
+    timestamp: station.lastUpdated,
+    nonce,
+    firmware: station.source === 'own' ? 'v2.4.1-zt' : 'api-ingest-tls13',
+  };
+
+  const canonical = canonicalizeTelemetryPayload(header, station.latestData);
+  const expectedSig = signCanonicalPayloadEd25519(canonical, station.publicKeyHex);
+  const fallbackHash = computeDeterministicHash256(`${canonical}|${station.lastUpdated}`);
+  const payloadHash = matchingWorm?.payloadHash ?? fallbackHash;
+  const packetId = `pkt-${fallbackHash.slice(0, 10)}`;
+
+  if (station.signatureStatus === 'tampered') {
+    return {
+      packetId,
+      timestamp: station.lastUpdated,
+      nonce,
+      algorithm: 'Ed25519',
+      signaturePreview: `INVALID_${expectedSig.slice(8, 28)}…`,
+      payloadHash,
+      signatureValid: false,
+      mtlsValid: true,
+      nonceUnique: true,
+      freshnessValid: true,
+      wormLogId: matchingWorm?.logId ?? null,
+      verdictLabel: 'NARUSZENIE PODPISU Ed25519 (SPOOFING)',
+      verdictDetail:
+        'Ostatni pakiet został odrzucony przez Collector: niezgodność podpisu Ed25519 z zarejestrowanym kluczem publicznym węzła. Zdarzenie utrwalono w logu WORM.',
+    };
+  }
+
+  if (station.signatureStatus === 'expired_cert') {
+    return {
+      packetId,
+      timestamp: station.lastUpdated,
+      nonce,
+      algorithm: 'Ed25519',
+      signaturePreview: `${expectedSig.slice(0, 28)}…`,
+      payloadHash,
+      signatureValid: true,
+      mtlsValid: false,
+      nonceUnique: true,
+      freshnessValid: true,
+      wormLogId: matchingWorm?.logId ?? null,
+      verdictLabel: 'ODRZUCONO — WYGASŁY CERTYFIKAT mTLS',
+      verdictDetail:
+        'Podpis ładunku poprawny, jednak certyfikat klienta X.509 mTLS został odrzucony przez broker MQTT (:8883).',
+    };
+  }
+
+  if (station.signatureStatus === 'external_api') {
+    return {
+      packetId,
+      timestamp: station.lastUpdated,
+      nonce,
+      algorithm: 'TLS-1.3-REST',
+      signaturePreview: `tls13_ca_${fallbackHash.slice(0, 20)}…`,
+      payloadHash,
+      signatureValid: true,
+      mtlsValid: true,
+      nonceUnique: true,
+      freshnessValid: true,
+      wormLogId: matchingWorm?.logId ?? null,
+      verdictLabel: 'ZWERYFIKOWANO INGEST TLS 1.3 (PUBLIC API)',
+      verdictDetail:
+        'Dane referencyjne pobrane po szyfrowanym kanale HTTPS TLS 1.3 z walidacją schematu JSON i zapisem sumy kontrolnej w TimescaleDB.',
+    };
+  }
+
+  return {
+    packetId,
+    timestamp: station.lastUpdated,
+    nonce,
+    algorithm: 'Ed25519',
+    signaturePreview: `${expectedSig.slice(0, 28)}…`,
+    payloadHash,
+    signatureValid: true,
+    mtlsValid: true,
+    nonceUnique: true,
+    freshnessValid: true,
+    wormLogId: matchingWorm?.logId ?? null,
+    verdictLabel: 'ZWERYFIKOWANO Ed25519 + mTLS (OK)',
+    verdictDetail:
+      'Podpis kryptograficzny Ed25519 zgodny z kluczem publicznym węzła, unikalny nonce, aktualny timestamp (Δt ≤ 300 s) i ważny certyfikat mTLS X.509.',
+  };
+}
+
+export type ScatterStationPairId =
+  | 'ALL_VS_USTKA'
+  | 'USTKA_VS_GDANSK'
+  | 'USTKA_VS_SLUPSK'
+  | 'GDANSK_EDGE_VS_GIOS';
+
+export interface StationScatterPoint {
+  id: string;
+  stationCode: string;
+  referenceCode: string;
+  xPm25: number;
+  yPm25: number;
+  expectedYPm25: number;
+  residualPm25: number;
+  zSize: number;
+  category: 'normal' | 'physical' | 'sensor_fault' | 'spoofing';
+  categoryLabel: string;
+  signatureOk: boolean;
+  timestamp: string;
+  note: string;
+  colorHex: string;
+}
+
+export interface StationScatterAnalysis {
+  pairId: ScatterStationPairId;
+  xLabel: string;
+  yLabel: string;
+  pearsonR: number;
+  slope: number;
+  intercept: number;
+  regressionSegment: [{ x: number; y: number }, { x: number; y: number }];
+  points: StationScatterPoint[];
+  normalPoints: StationScatterPoint[];
+  physicalPoints: StationScatterPoint[];
+  sensorFaultPoints: StationScatterPoint[];
+  spoofingPoints: StationScatterPoint[];
+  maxResidualPm25: number;
+  xDomainMax: number;
+  yDomainMax: number;
+}
+
+function fitLinearModel(pairs: readonly { x: number; y: number }[]): {
+  slope: number;
+  intercept: number;
+} {
+  if (pairs.length < 2) {
+    return { slope: 1.8, intercept: 2.0 };
+  }
+  const n = pairs.length;
+  let sumX = 0;
+  let sumY = 0;
+  for (const p of pairs) {
+    sumX += p.x;
+    sumY += p.y;
+  }
+  const meanX = sumX / n;
+  const meanY = sumY / n;
+
+  let num = 0;
+  let den = 0;
+  for (const p of pairs) {
+    const dx = p.x - meanX;
+    num += dx * (p.y - meanY);
+    den += dx * dx;
+  }
+  if (den < 1e-6) {
+    return { slope: 1.0, intercept: Number((meanY - meanX).toFixed(2)) };
+  }
+  const slope = Number((num / den).toFixed(3));
+  const intercept = Number((meanY - slope * meanX).toFixed(3));
+  return { slope, intercept };
+}
+
+/**
+ * Computes paired station PM2.5 readings and anomaly outliers (including Spoofing)
+ * for visual correlation scatter-plot inspection in AnomaliesView.
+ */
+export function computeStationCorrelationScatter(
+  stations: readonly StationNode[],
+  anomalies: readonly AnomalyRecord[],
+  pairId: ScatterStationPairId = 'ALL_VS_USTKA'
+): StationScatterAnalysis {
+  const byCode = new Map<string, StationNode>();
+  for (const st of stations) {
+    byCode.set(st.stationCode, st);
+  }
+
+  const ustka = byCode.get('aq-ustka-001') ?? stations[0];
+  const giosGdansk = byCode.get('gios-gdansk-04') ?? stations[stations.length - 1];
+
+  const pairMeta: Record<
+    ScatterStationPairId,
+    { refCode: string; targetCodes: string[]; xLabel: string; yLabel: string }
+  > = {
+    ALL_VS_USTKA: {
+      refCode: ustka.stationCode,
+      targetCodes: ['aq-slupsk-001', 'aq-slupsk-002', 'aq-sopot-001', 'aq-gdynia-001', 'aq-gdansk-001'],
+      xLabel: 'Tło nadmorskie Ustka (aq-ustka-001) — PM2.5 [µg/m³]',
+      yLabel: 'Stacje regionu (Słupsk / Trójmiasto) — PM2.5 [µg/m³]',
+    },
+    USTKA_VS_GDANSK: {
+      refCode: ustka.stationCode,
+      targetCodes: ['aq-gdansk-001', 'gios-gdansk-04'],
+      xLabel: 'Tło nadmorskie Ustka (aq-ustka-001) — PM2.5 [µg/m³]',
+      yLabel: 'Gdańsk Wrzeszcz / Śródmieście — PM2.5 [µg/m³]',
+    },
+    USTKA_VS_SLUPSK: {
+      refCode: ustka.stationCode,
+      targetCodes: ['aq-slupsk-001', 'aq-slupsk-002', 'airly-slupsk-09'],
+      xLabel: 'Tło nadmorskie Ustka (aq-ustka-001) — PM2.5 [µg/m³]',
+      yLabel: 'Słupsk (Śródmieście / Zatorze / Airly) — PM2.5 [µg/m³]',
+    },
+    GDANSK_EDGE_VS_GIOS: {
+      refCode: giosGdansk.stationCode,
+      targetCodes: ['aq-gdansk-001', 'aq-gdynia-001', 'aq-sopot-001'],
+      xLabel: 'Stacja referencyjna GIOŚ Gdańsk (gios-gdansk-04) — PM2.5 [µg/m³]',
+      yLabel: 'Węzły Edge Trójmiasto — PM2.5 [µg/m³]',
+    },
+  };
+
+  const cfg = pairMeta[pairId];
+  const refStation = byCode.get(cfg.refCode) ?? ustka;
+  const refSeries = refStation.historyPm25.length > 0 ? refStation.historyPm25 : [refStation.latestData.pm25];
+
+  interface RawPoint {
+    id: string;
+    stationCode: string;
+    referenceCode: string;
+    xPm25: number;
+    yPm25: number;
+    category: StationScatterPoint['category'];
+    signatureOk: boolean;
+    timestamp: string;
+    note: string;
+  }
+
+  const rawPoints: RawPoint[] = [];
+
+  for (const targetCode of cfg.targetCodes) {
+    const target = byCode.get(targetCode);
+    if (!target) continue;
+    const seriesLen = Math.min(refSeries.length, target.historyPm25.length);
+    for (let i = 0; i < seriesLen; i++) {
+      rawPoints.push({
+        id: `hist-${target.stationCode}-${i}`,
+        stationCode: target.stationCode,
+        referenceCode: refStation.stationCode,
+        xPm25: Number(refSeries[i].toFixed(1)),
+        yPm25: Number(target.historyPm25[i].toFixed(1)),
+        category: 'normal',
+        signatureOk: true,
+        timestamp: `Cykl #${i + 1}`,
+        note: `Spójny odczyt szeregów czasowych (${target.region})`,
+      });
+    }
+  }
+
+  // Add anomaly points (spoofing, sensor_fault, physical) relevant to the selected pair
+  const allowedStationsForAnom = new Set<string>([...cfg.targetCodes, refStation.stationCode]);
+  const relevantAnomalies = anomalies.filter((a) => allowedStationsForAnom.has(a.stationCode));
+
+  for (const anom of relevantAnomalies) {
+    const xBase =
+      refStation.stationCode === 'aq-ustka-001'
+        ? Number((ustka.latestData.pm25 + (anom.stationCode.length % 3) * 0.3).toFixed(1))
+        : Number(giosGdansk.latestData.pm25.toFixed(1));
+    const yVal = Number(anom.details.measuredPm25.toFixed(1));
+
+    rawPoints.push({
+      id: `anom-${anom.anomalyId}`,
+      stationCode: anom.stationCode,
+      referenceCode: refStation.stationCode,
+      xPm25: xBase,
+      yPm25: yVal,
+      category: anom.type,
+      signatureOk: anom.details.signatureOk,
+      timestamp: anom.time,
+      note: anom.description,
+    });
+  }
+
+  const normalRaw = rawPoints.filter((p) => p.category === 'normal');
+  const { slope, intercept } = fitLinearModel(normalRaw.map((p) => ({ x: p.xPm25, y: p.yPm25 })));
+  const pearsonR = computePearsonCorrelation(
+    rawPoints.map((p) => p.xPm25),
+    rawPoints.map((p) => p.yPm25)
+  );
+
+  const categoryStyles: Record<
+    StationScatterPoint['category'],
+    { label: string; color: string; z: number }
+  > = {
+    normal: { label: 'Normalny (zgodny)', color: '#10b981', z: 90 },
+    physical: { label: 'Anomalia przestrzenna (P1)', color: '#0284c7', z: 160 },
+    sensor_fault: { label: 'Awaria / dryft czujnika (P2)', color: '#d97706', z: 190 },
+    spoofing: { label: 'Spoofing / naruszenie Ed25519 (P2)', color: '#e11d48', z: 260 },
+  };
+
+  let maxResidualPm25 = 0;
+  let minObservedX = Infinity;
+  let maxObservedX = -Infinity;
+  let maxY = 40;
+
+  const rawWithRes = rawPoints.map((rp) => {
+    const expectedYPm25 = Number(Math.max(0, slope * rp.xPm25 + intercept).toFixed(1));
+    const residualPm25 = Number(Math.abs(rp.yPm25 - expectedYPm25).toFixed(1));
+    if (residualPm25 > maxResidualPm25) maxResidualPm25 = residualPm25;
+    if (rp.xPm25 < minObservedX) minObservedX = rp.xPm25;
+    if (rp.xPm25 > maxObservedX) maxObservedX = rp.xPm25;
+    if (rp.yPm25 > maxY) maxY = rp.yPm25;
+
+    const st = categoryStyles[rp.category];
+    return {
+      ...rp,
+      expectedYPm25,
+      residualPm25,
+      zSize: st.z,
+      categoryLabel: st.label,
+      colorHex: st.color,
+    };
+  });
+
+  const points: StationScatterPoint[] = rawWithRes;
+  const safeMinX = Number.isFinite(minObservedX) ? minObservedX : 8;
+  const safeMaxX = Number.isFinite(maxObservedX) ? maxObservedX : 12;
+
+  const minX = Math.max(0, Number((Math.floor((safeMinX - 0.5) * 2) / 2).toFixed(1)));
+  const xDomainMax = Number((Math.ceil((safeMaxX + 0.5) * 2) / 2).toFixed(1));
+  const yDomainMax = Math.ceil(Math.max(50, maxY * 1.1) / 20) * 20;
+
+  const regStartY = Number(Math.max(0, slope * minX + intercept).toFixed(1));
+  const regEndY = Number(Math.max(0, slope * xDomainMax + intercept).toFixed(1));
+
+  return {
+    pairId,
+    xLabel: cfg.xLabel,
+    yLabel: cfg.yLabel,
+    pearsonR,
+    slope,
+    intercept,
+    regressionSegment: [
+      { x: minX, y: regStartY },
+      { x: xDomainMax, y: regEndY },
+    ],
+    points,
+    normalPoints: points.filter((p) => p.category === 'normal'),
+    physicalPoints: points.filter((p) => p.category === 'physical'),
+    sensorFaultPoints: points.filter((p) => p.category === 'sensor_fault'),
+    spoofingPoints: points.filter((p) => p.category === 'spoofing'),
+    maxResidualPm25,
+    xDomainMax,
+    yDomainMax,
+  };
+}
+
+
+
 
 

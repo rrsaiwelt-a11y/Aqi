@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { isPlatformBrowser } from '@angular/common';
+import { ChangeDetectionStrategy, Component, DestroyRef, PLATFORM_ID, inject, signal } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 import { ActiveWorkspaceTab, TelemetryStore } from './core/telemetry-store';
 import { AnomaliesView } from './views/anomalies-view';
@@ -23,6 +24,10 @@ import { WormAuditView } from './views/worm-audit-view';
 })
 export class App {
   readonly store = inject(TelemetryStore);
+  private readonly platformId = inject(PLATFORM_ID);
+  private readonly destroyRef = inject(DestroyRef);
+
+  readonly mapsQuotaExceeded = signal(false);
 
   readonly navItems: { id: ActiveWorkspaceTab; label: string }[] = [
     { id: 'dashboard', label: 'Dashboard AQI' },
@@ -31,6 +36,16 @@ export class App {
     { id: 'worm-audit', label: 'Log WORM' },
     { id: 'architecture', label: 'Architektura i DDL' },
   ];
+
+  constructor() {
+    if (isPlatformBrowser(this.platformId)) {
+      const onQuotaExceeded = () => this.mapsQuotaExceeded.set(true);
+      window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+      this.destroyRef.onDestroy(() => {
+        window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+      });
+    }
+  }
 
   openQuickSimulation(): void {
     this.store.setActiveTab('simulator');

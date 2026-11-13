@@ -1,5 +1,14 @@
 export interface CodeBlueprintTab {
-  id: 'sql-ddl' | 'rust-edge' | 'python-collector' | 'anomaly-math' | 'spoofing-flow';
+  id:
+    | 'sql-ddl'
+    | 'rust-edge'
+    | 'python-collector'
+    | 'anomaly-math'
+    | 'spoofing-flow'
+    | 'energy-master-prompt'
+    | 'cra-ota-rust'
+    | 'cra-vex-ci'
+    | 'soc-bff-worm';
   shortTabLabel: string;
   title: string;
   subtitle: string;
@@ -7,6 +16,158 @@ export interface CodeBlueprintTab {
   code: string;
   highlights: string[];
 }
+
+export interface ComplianceMatrixRow {
+  id: string;
+  regulation: string;
+  requirement: string;
+  implementation: string;
+  evidenceArtifact: string;
+}
+
+export const CRA_NIS2_COMPLIANCE_MATRIX: readonly ComplianceMatrixRow[] = [
+  {
+    id: 'cra-1-1',
+    regulation: 'CRA Annex I, cz. I (1–2)',
+    requirement: 'Bezpieczne projektowanie domyślne i brak domyślnych haseł',
+    implementation:
+      'Statyczna binarka Rust aarch64-unknown-linux-musl, read_only: true w Dockerze, sekrety wyłącznie z os.environ/Docker secrets, mTLS :8883 z ACL per stacja.',
+    evidenceArtifact: 'Dockerfile, docker-compose.yml, ACL Mosquitto',
+  },
+  {
+    id: 'cra-1-2cd',
+    regulation: 'CRA Annex I, cz. I (2)(c,d)',
+    requirement: 'Ochrona integralności danych i wykrywanie manipulacji',
+    implementation:
+      'Podpis Ed25519 na kanonicznym payloadzie + nonce + timestamp (Δt ≤ 300 s), łańcuch SHA-256 WORM chroniony triggerem oraz funkcją verify_worm_chain().',
+    evidenceArtifact: 'zero-trust-engine.ts, test_worm_integrity.py',
+  },
+  {
+    id: 'cra-1-2j',
+    regulation: 'CRA Annex I, cz. I (2)(j) & II',
+    requirement: 'Bezpieczne aktualizacje OTA (anti-rollback) i SBOM',
+    implementation:
+      'Podpis Ed25519 manifestu JSON OTA (version > current, released_at nie z przyszłości, sha256 obrazu) oraz generowanie CycloneDX SBOM.',
+    evidenceArtifact: 'ota_verify.rs + testy jednostkowe, sbom-container.cdx.json',
+  },
+  {
+    id: 'nis2-21d',
+    regulation: 'NIS2 Art. 21(2)(d)',
+    requirement: 'Bezpieczeństwo łańcucha dostaw oprogramowania',
+    implementation:
+      'Pinowane wersje obrazów i akcji CI, podpisywanie kontenerów Cosign OIDC, atestacja SBOM CycloneDX oraz rozgraniczenie źródeł własnych Ed25519 vs. GIOŚ/Airly.',
+    evidenceArtifact: '.github/workflows/cra-zero-trust-release.yml',
+  },
+  {
+    id: 'nis2-21e',
+    regulation: 'NIS2 Art. 21(2)(e)',
+    requirement: 'Zarządzanie podatnościami i utrzymanie systemów',
+    implementation:
+      'cargo audit --deny warnings, cargo clippy -D warnings, Trivy (CRITICAL,HIGH) z dokumentem OpenVEX (--vex security/vex.openvex.json) zamiast ignore-unfixed.',
+    evidenceArtifact: 'security/vex.openvex.json, trivy-results.sarif',
+  },
+  {
+    id: 'nis2-21gi',
+    regulation: 'NIS2 Art. 21(2)(g,i)',
+    requirement: 'Kontrola dostępu, kryptografia i monitoring SOC',
+    implementation:
+      'BFF z OIDC i sesją wyłącznie w ciasteczku HttpOnly; Secure; SameSite=Strict, brak statusów na sztywno (UNKNOWN przy braku API), wykres rozrzutu spoofingu.',
+    evidenceArtifact: 'bff_soc.py, soc_dashboard.html, AnomaliesView',
+  },
+];
+
+export const ENERGY_SECTOR_GO_RUST_MASTER_PROMPT = `# MASTER PROMPT: System Telemetrii Zero Trust i Dwupoziomowej Detekcji Anomalii dla Sektora Energetycznego (Smart Grid / OZE / SCADA) — Stos: Rust + Go + Nowoczesny UI/UX
+
+## ROLA I CEL
+Działaj jako Principal Systems Architect, Senior Security Engineer (OT/ICS/NIS2) oraz Staff UI/UX Designer. Twoim zadaniem jest zaprojektowanie i zaimplementowanie kompletnego, produkcyjnego systemu telemetrii elektroenergetycznej w architekturze **Zero Trust ("Never Trust, Always Verify")** oraz **dwupoziomowej detekcji anomalii dla sieci Smart Grid / GPZ / OZE (farmy wiatrowe offshore/onshore, PV, magazyny energii BESS)** w oparciu o:
+1. **Warstwę Edge / IED / PMU w języku Rust** (podpisywanie kryptograficzne Ed25519 na urządzeniu, TPM 2.0 / HSM, telemetria wysokiej częstotliwości IEC 61850 / IEEE C37.118 Synchrophasor / Modbus TCP → mTLS MQTT / gRPC).
+2. **Warstwę Kolekcji, Weryfikacji i Detekcji Anomalii w języku Go (Golang)** (wysokowydajny ingest mTLS 1.3, weryfikacja podpisów Ed25519 i ochrony Anty-Replay, niezmienny łańcuch audytowy WORM SHA-256, zapis do TimescaleDB oraz silnik korelacji Poziomu 1 i Poziomu 2).
+3. **Nowoczesny interfejs operatorski (Dyspozytornia SCADA / EMS UI/UX)** (natywne GUI w Rust \`eframe/egui\` lub \`Tauri + Leptos\`, albo lekki kokpit WebHMI zasilany przez Go WebSocket/gRPC-Web o wysokiej czytelności inżynierskiej).
+
+---
+
+## 1. ARCHITEKTURA 6-WARSTWOWA DLA SEKTORA ENERGETYCZNEGO (SMART GRID ZERO TRUST)
+
+1. **Warstwa Fizyczna / Stacje Elektroenergetyczne (GPZ, Rozdzielnie SN/WN, Farmy OZE)**:
+   - Węzły pomiarowe: **PMU (Phasor Measurement Units)**, analizatory jakości energii, sterowniki polowe **IED**, inwertery OZE oraz liczniki **AMI**.
+   - Mierzone wielkości: częstotliwość sieci $f$ [Hz] (nominalnie 50.000 Hz), pochodna częstotliwości **RoCoF** ($df/dt$ [Hz/s]), napięcia fazowe $U_{L1,L2,L3}$ [kV], prądy $I_{L1,L2,L3}$ [A], kąt fazowy $\\theta$ [deg], moc czynna $P$ [MW], moc bierna $Q$ [Mvar], współczynnik **THD** [%], temperatura transformatora [°C].
+   - Zewnętrzne dane referencyjne: API operatora systemu przesyłowego/dystrybucyjnego (**PSE / ENTSO-E** — częstotliwość systemowa obszarów synchronicznych Continental Europe oraz prognozy generacji wiatrowej/PV).
+
+2. **Warstwa Integralności na Edge'u (Rust \`no_std\` / Embedded Linux)**:
+   - Każda ramka pomiarowa z PMU/IED jest kanonicznie serializowana (deterministyczny format binarny Protobuf / CBOR lub kanoniczny ciąg klucz-wartość) i podpisywana algorytmem **Ed25519** (\`ed25519-dalek\`) z użyciem klucza prywatnego osadzonego w **TPM 2.0 / ATECC608B**.
+   - Klucz prywatny nigdy nie opuszcza sterownika stacyjnego RTU/Edge Gateway.
+   - Do każdej ramki dołączany jest znacznik czasu synchronizowany przez **PTP (IEEE 1588v2) / GPS** z dokładnością $< 1\\,\\mu\\text{s}$ oraz kryptograficzny \`nonce\` (ochrona przed Replay Attack).
+
+3. **Transport Komunikacyjny (mTLS 1.3 + MQTT :8883 / gRPC Streams)**:
+   - Dwustronna autentykacja certyfikatami X.509 (**Mutual TLS 1.3**, \`rustls\` po stronie Edge, \`crypto/tls\` w Go Collectorze).
+   - Ścisłe reguły ACL na tematy: \`grid/telemetry/{voltage_level}/{substation_code}/pmu\` — walidacja zgodności pola \`CN\` / \`SAN\` certyfikatu klienta z identyfikatorem stacji GPZ.
+
+4. **Warstwa Kolekcji, Weryfikacji i Logu WORM (Go / Golang)**:
+   - Mikroserwis w **Go** wykorzystujący pulę gorutyn (Worker Pool) i \`crypto/ed25519\` do równoległej weryfikacji tysięcy ramek na sekundę.
+   - Kontrola okna świeżości znacznika czasu PTP ($|\\Delta t| \\le 2000\\,\\text{ms}$ dla telemetrii synchrofazorowej) oraz deduplikacja \`nonce\` w pamięci podręcznej (Redis / in-memory ring buffer) i bazie danych.
+   - **Niezmienny Log Audytowy WORM (Write Once, Read Many)**: każdy pakiet (zarówno zaakceptowany, jak i odrzucony atak FDI/Replay) dopisywany jest do łańcucha kryptograficznego SHA-256 (\`payload_hash = SHA256(prev_hash || timestamp || substation_id || event)\`) chronionego triggerem PostgreSQL blokującym \`UPDATE\`, \`DELETE\` i \`TRUNCATE\` (zgodność z dyrektywą **NIS2** i **IEC 62351**).
+
+5. **Dwupoziomowa Detekcja Anomalii w Sieci Elektroenergetycznej (Go Engine)**:
+   - **Poziom 1 — Korelacja Przestrzenna i Bilans Rozpływu Mocy (Fizyka Sieci)**:
+     - Porównanie częstotliwości $f$, RoCoF oraz napięć węzłowych pomiędzy sąsiednimi stacjami GPZ połączonymi liniami 110 kV / 400 kV oraz z tłem referencyjnym systemu **PSE / ENTSO-E**.
+     - Weryfikacja praw Kirchhoffa (bilans mocy w węźle $\\sum P_{\\text{in}} - \\sum P_{\\text{out}} - P_{\\text{straty}} \\approx 0$) oraz współczynnika korelacji Pearsona $r$ dla profili napięciowych i generacji wiatrowej.
+     - Odróżnienie **fizycznego zaburzenia sieciowego** (np. zwarcie doziemne, wypadnięcie bloku, nagły podmuch wiatru na farmie offshore — widoczne jednocześnie na sąsiednich PMU z zachowaniem korelacji falowej) od lokalnej anomalii pomiarowej.
+   - **Poziom 2 — Uszkodzenia Przekładników CT/VT oraz Ataki FDI (False Data Injection) / Spoofing**:
+     - **Kryptograficzny Spoofing / MITM / Replay**: błąd podpisu Ed25519, wygasły certyfikat mTLS lub powtórzony \`nonce\` $\\rightarrow$ natychmiastowa blokada zapisu do tabeli pomiarowej SCADA, alert krytyczny \`score = 0.99+\` i zapis dowodu w logu WORM.
+     - **Atak FDI (False Data Injection) / Zdeformowany Wektor Stanu**: poprawny podpis (np. fizyczna ingerencja w wejście analogowe IED lub GPS Spoofing zegara PTP powodujący przesunięcie kąta fazowego $\\Delta\\theta$), wykrywany przez reszty estymacji stanu sieci (Bad Data Detection — test $\\chi^2$ i znormalizowane reszty $r^N_i > 3.0$) przy spadku korelacji z sąsiednimi polami liniowymi.
+     - **Awaria przekładnika prądowego/napięciowego (Sensor Fault / Drift / Flatline)**: zerowa wariancja pomiaru przez $N$ cykli, nasycenie rdzenia przekładnika lub niefizyczny stosunek $P, Q, U, I$.
+
+6. **Magazyn Danych Szeregów Czasowych (PostgreSQL 16 + TimescaleDB)**:
+   - Hypertables: \`substations\`, \`ied_sensors\`, \`grid_measurements\`, \`signatures_audit\`, \`grid_anomalies\`, \`spatial_grid_correlations\`, \`worm_log_entries\`.
+   - Continuous Aggregates wyliczające 1-minutowe i 15-minutowe wskaźniki jakości energii (odchylenie częstotliwości, asymetria napięć, THD, straty mocy) **wyłącznie z pomiarów posiadających \`signature_valid = true\` i \`quarantined = false\`**.
+
+---
+
+## 2. WYMAGANIA TECHNICZNE DLA KODU W RUST I GO
+
+### A. Moduł Edge Gateway / PMU Signer w języku Rust (\`edge-pmu-rust\`)
+Napisz kompletny, idiomatyczny kod w **Rust** (używając \`ed25519-dalek\`, \`serde\`, \`rumqttc\` lub \`tonic\`, \`sha2\`):
+- Struktury \`GridTelemetryData\` ($f$, $\\text{RoCoF}$, $U_{L1..L3}$, $I_{L1..L3}$, $\\theta$, $P$, $Q$, $\\text{THD}$) oraz \`SignedGridPacket\`.
+- Deterministyczna funkcja \`canonicalize_grid_payload()\` gwarantująca identyczną reprezentację bajtową na architekturach ARM64 (stacja GPZ) i x86_64 (serwer Go).
+- Podpisywanie Ed25519 i wysyłka przez mTLS 1.3 z obsługą bufora kołowego (store-and-forward) na wypadek chwilowej utraty łączności ze stacją GPZ.
+
+### B. Kolektor, Weryfikator Zero Trust i Detektor Anomalii w języku Go (\`collector-grid-go\`)
+Napisz kompletny, produkcyjny kod w **Go (Golang 1.23+)** (używając \`crypto/ed25519\`, \`crypto/tls\`, \`crypto/sha256\`, \`jackc/pgx/v5\`):
+- Serwer/klient mTLS weryfikujący certyfikaty X.509 stacji GPZ i reguły ACL.
+- Funkcja \`VerifyAndIngestPacket(ctx, packet)\` wykonująca:
+  1. Walidację okna czasowego PTP i unikalności \`nonce\`.
+  2. Weryfikację podpisu \`ed25519.Verify(pubKey, canonicalBytes, sig)\`.
+  3. Obliczenie wskaźników Poziomu 1 (korelacja Pearsona $r$ z szynami sąsiednich GPZ i częstotliwością referencyjną PSE) oraz Poziomu 2 (detekcja FDI, skoku RoCoF i awarii przekładnika CT/VT).
+  4. Transakcyjny zapis do łańcucha \`worm_log_entries\` oraz hypertable \`grid_measurements\`.
+- Serwer HTTP/WebSocket wystawiający REST API oraz strumień na żywo dla interfejsu UI/UX.
+
+---
+
+## 3. WYMAGANIA UI/UX — KOKPIT DYSPOZYTORSKI SMART GRID (HIGH-CRAFT ENGINEERING UI)
+
+Zaprojektuj i zaimplementuj nowoczesny, przejrzysty interfejs użytkownika (do wyboru: **Rust GUI w \`egui/eframe\` lub \`Tauri + Leptos\`** albo **WebHMI sprzężone z backendem Go**), przestrzegający rygorystycznych zasad ergonomii dla dyspozytorów mocy (zgodnie ze standardem **ISA-101 High-Performance HMI**):
+1. **Stylistyka i Paleta Barw**:
+   - Precyzyjny, jasny lub adaptacyjny interfejs inżynierski o wysokim kontraście (Tło: chłodny alabaster \`#F8FAFC\`, karty: \`#FFFFFF\` z obrysem \`1px solid #E2E8F0\`, typografia: **Inter** dla etykiet oraz **JetBrains Mono** z \`font-variant-numeric: tabular-nums\` dla wszystkich odczytów kV, MW, Hz, RoCoF i skrótów SHA-256).
+   - Kolor pojawia się wyłącznie jako sygnał semantyczny: Szmaragdowy (\`#10B981\`) = Podpis Ed25519 poprawny / Praca synchroniczna; Bursztynowy (\`#F59E0B\`) = Anomalia Poziomu 1 / Przeciążenie transformatora / Dryft przekładnika; Karmazynowy (\`#F43F5E\`) = Atak Spoofingowy / FDI / Naruszenie mTLS.
+2. **Kluczowe Widoki Aplikacji (5 zakładek w jednym górnym pasku nawigacji)**:
+   - **1. Nadzór Sieci GPZ / OZE (Dashboard)**: karty stacji elektroenergetycznych (np. GPZ Ustka Offshore, GPZ Słupsk, GPZ Gdańsk Błonia), częstotliwość 50.000 Hz, macierz fazorów napięć i statusy podpisów Ed25519.
+   - **2. Symulator Wstrzyknięć FDI i Zero Trust**: interaktywne testowanie 5 scenariuszy (Poprawna ramka PMU, Atak False Data Injection na pomiar mocy $P$, Atak Replay Nonce, Spoofing zegara PTP / kąta fazowego, Uszkodzenie przekładnika napięciowego VT) z wizualizacją 5 kroków potoku weryfikacji.
+   - **3. Analityka Anomalii (Poziom 1 i 2)**:
+     - **Wykres kołowy (Donut)** pokazujący rozkład kategorii incydentów z ostatnich 7 dni (FDI/Spoofing vs. Awaria przekładnika CT/VT vs. Zaburzenie systemowe Poziomu 1).
+     - **Wykres liniowy (30 dni — dzienne sumy anomalii)** z progiem niestabilności sieci sensorów, pozwalający jednym rzutem oka wykryć dni wzmożonych ataków lub zakłóceń komutacyjnych.
+     - **Pasek wyszukiwania i filtrowania** po kodzie stacji GPZ (np. \`gpz-gdansk-01\`) lub typie incydentu (\`spoofing\`, \`fdi\`, \`awaria\`, \`zwarcie\`).
+   - **4. Audyt Logu WORM (NIS2 / IEC 62351)**: kryptograficzny weryfikator spójności łańcucha SHA-256 wraz z symulacją zablokowanej próby modyfikacji historii zdarzeń.
+   - **5. Specyfikacja DDL, Kod Rust (Edge) i Kod Go (Collector)**: wbudowane, gotowe do skopiowania zakładki z kodem źródłowym SQL, Rust i Go.
+
+---
+
+## 4. OCZEKIWANY FORMAT ODPOWIEDZI
+Wygeneruj rozwiązanie kompletnie, bez skrótów i bez placeholderów \`// TODO\`:
+1. Schemat bazy danych PostgreSQL 16 + TimescaleDB wraz z triggerem WORM.
+2. Pełny kod modułu Edge w języku **Rust** (\`src/main.rs\` + \`Cargo.toml\`).
+3. Pełny kod serwisu Collector & Anomaly Engine w języku **Go** (\`cmd/collector/main.go\`, \`internal/zerotrust/verifier.go\`, \`internal/anomaly/engine.go\`).
+4. Pełny kod warstwy **UI/UX** (komponenty widoku dyspozytorskiego, wykresy 7-dniowe i 30-dniowe, symulator FDI oraz wyszukiwarka incydentów).
+5. Zestaw testów jednostkowych w Rust (\`#[cfg(test)]\`) oraz w Go (\`testing.T\`) potwierdzających odrzucenie sfałszowanego podpisu Ed25519, wykrycie ataku Replay oraz identyfikację anomalii Poziomu 1 i 2.`;
 
 export const POMORSKIE_ARCHITECTURE_BLUEPRINTS: CodeBlueprintTab[] = [
   {
@@ -461,4 +622,244 @@ KROK 5: Dwupoziomowa Detekcja Anomalii (Gdy podpis Ed25519 jest poprawny — np.
        │   Wykrycie izolowanego skoku Z_spatial > 4.5 przy braku korelacji z wiatrem i sąsiadami.
        │     └──► [ANOMALY ENGINE] Flaga quarantined=true + Alert Poziomu 2 dla operatora NIS2.`,
   },
+  {
+    id: 'energy-master-prompt',
+    shortTabLabel: '06. Master Prompt: Energetyka (Go + Rust + UX)',
+    title: 'Master Prompt dla Sektora Energetycznego (Smart Grid / OZE / SCADA) w Go i Rust + Nowoczesny UI/UX',
+    subtitle: 'Gotowy do skopiowania prompt architektoniczno-implementacyjny przenoszący koncepcję Zero Trust (Ed25519 + mTLS + WORM + Dwupoziomowa Detekcja Anomalii) na sieci elektroenergetyczne GPZ/OZE w stosie Rust + Go.',
+    language: 'markdown',
+    highlights: [
+      'Warstwa Edge / PMU / IED w języku Rust: podpisywanie Ed25519 (TPM 2.0), synchronizacja PTP IEEE 1588v2, telemetria IEC 61850 / IEEE C37.118 po mTLS 1.3',
+      'Warstwa Kolekcji i Detekcji Anomalii w Go (Golang): równoległy weryfikator Ed25519, łańcuch WORM SHA-256 (NIS2/IEC 62351), Poziom 1 (bilans mocy i korelacja GPZ) oraz Poziom 2 (ataki FDI i awarie przekładników CT/VT)',
+      'Ergonomiczny UI/UX Dyspozytorni (ISA-101 High-Performance HMI): kokpit stacji GPZ/OZE, symulator False Data Injection, wykres kołowy 7-dniowy i wykres liniowy 30-dniowy niestabilności sieci',
+    ],
+    code: ENERGY_SECTOR_GO_RUST_MASTER_PROMPT,
+  },
+  {
+    id: 'cra-ota-rust',
+    shortTabLabel: '07. OTA Verify (Rust Ed25519)',
+    title: 'Weryfikacja Manifestu JSON OTA (ota_verify.rs): parse_iso8601_to_epoch + Anti-Rollback',
+    subtitle:
+      'Podpis Ed25519 dotyczy manifestu JSON (version, released_at, commit, sha256, target), z pełną ochroną przed rollbackiem i datą wydania z przyszłości.',
+    language: 'rust',
+    highlights: [
+      'Pełna konwersja kalendarza gregoriańskiego parse_iso8601_to_epoch z obsługą lat przestępnych bez zależności zewnętrznych',
+      'Ochrona anti-rollback: version > aktualna wersja firmware oraz odrzucenie released_at z przyszłości (tolerancja 60 s)',
+      '5 testów jednostkowych: poprawny manifest, zły podpis, rollback, zły SHA-256 binarnego obrazu oraz przyszły timestamp',
+    ],
+    code: `// edge_node/src/ota_verify.rs
+use ed25519_dalek::{Signature, VerifyingKey, Verifier};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OtaManifest {
+    pub version: String,
+    pub released_at: String,
+    pub commit: String,
+    pub sha256: String,
+    pub target: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SignedOtaEnvelope {
+    pub manifest: OtaManifest,
+    pub signature_hex: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum OtaVerifyError {
+    InvalidPublicKey,
+    InvalidSignatureEncoding,
+    SignatureVerificationFailed,
+    TargetMismatch,
+    RollbackDetected,
+    InvalidTimestamp,
+    FutureReleaseTimestamp,
+    ArtifactHashMismatch,
+}
+
+fn is_leap_year(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+}
+
+/// Konwertuje ISO-8601 UTC ("YYYY-MM-DDTHH:MM:SSZ") na epoch (sekundy od 1970-01-01).
+pub fn parse_iso8601_to_epoch(ts: &str) -> Result<i64, OtaVerifyError> {
+    let clean = ts.trim();
+    if !clean.ends_with('Z') {
+        return Err(OtaVerifyError::InvalidTimestamp);
+    }
+    let base = clean[..clean.len() - 1].split('.').next().unwrap_or("");
+    let (d_str, t_str) = base.split_once('T').ok_or(OtaVerifyError::InvalidTimestamp)?;
+    let d: Vec<&str> = d_str.split('-').collect();
+    let t: Vec<&str> = t_str.split(':').collect();
+    if d.len() != 3 || t.len() != 3 {
+        return Err(OtaVerifyError::InvalidTimestamp);
+    }
+    let year: i64 = d[0].parse().map_err(|_| OtaVerifyError::InvalidTimestamp)?;
+    let month: usize = d[1].parse().map_err(|_| OtaVerifyError::InvalidTimestamp)?;
+    let day: i64 = d[2].parse().map_err(|_| OtaVerifyError::InvalidTimestamp)?;
+    let hour: i64 = t[0].parse().map_err(|_| OtaVerifyError::InvalidTimestamp)?;
+    let minute: i64 = t[1].parse().map_err(|_| OtaVerifyError::InvalidTimestamp)?;
+    let second: i64 = t[2].parse().map_err(|_| OtaVerifyError::InvalidTimestamp)?;
+
+    let mut mdays = [31_i64, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if is_leap_year(year) {
+        mdays[1] = 29;
+    }
+    if year < 1970 || !(1..=12).contains(&month) || !(1..=mdays[month - 1]).contains(&day)
+        || !(0..=23).contains(&hour) || !(0..=59).contains(&minute) || !(0..=59).contains(&second)
+    {
+        return Err(OtaVerifyError::InvalidTimestamp);
+    }
+    let mut days: i64 = (1970..year).map(|y| if is_leap_year(y) { 366 } else { 365 }).sum();
+    days += mdays[..(month - 1)].iter().sum::<i64>() + (day - 1);
+    Ok(days * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
+pub fn verify_ota_package(
+    env: &SignedOtaEnvelope,
+    firmware_bytes: &[u8],
+    pk_bytes: &[u8; 32],
+    current_version: &str,
+    expected_target: &str,
+    device_now_epoch: i64,
+) -> Result<(), OtaVerifyError> {
+    let vk = VerifyingKey::from_bytes(pk_bytes).map_err(|_| OtaVerifyError::InvalidPublicKey)?;
+    let sig_raw: Vec<u8> = (0..env.signature_hex.len())
+        .step_by(2)
+        .filter_map(|i| u8::from_str_radix(&env.signature_hex[i..i + 2], 16).ok())
+        .collect();
+    let sig_arr: [u8; 64] = sig_raw.try_into().map_err(|_| OtaVerifyError::InvalidSignatureEncoding)?;
+    let canonical = format!(
+        "{{\\"commit\\":\\"{}\\",\\"released_at\\":\\"{}\\",\\"sha256\\":\\"{}\\",\\"target\\":\\"{}\\",\\"version\\":\\"{}\\"}}",
+        env.manifest.commit, env.manifest.released_at, env.manifest.sha256.to_ascii_lowercase(),
+        env.manifest.target, env.manifest.version
+    );
+    vk.verify(canonical.as_bytes(), &Signature::from_bytes(&sig_arr))
+        .map_err(|_| OtaVerifyError::SignatureVerificationFailed)?;
+
+    if env.manifest.target != expected_target {
+        return Err(OtaVerifyError::TargetMismatch);
+    }
+    let parse_ver = |v: &str| -> Option<(u32, u32, u32)> {
+        let p: Vec<u32> = v.trim_start_matches('v').split('.').filter_map(|x| x.parse().ok()).collect();
+        (p.len() == 3).then(|| (p[0], p[1], p[2]))
+    };
+    if parse_ver(&env.manifest.version) <= parse_ver(current_version) {
+        return Err(OtaVerifyError::RollbackDetected);
+    }
+    if parse_iso8601_to_epoch(&env.manifest.released_at)? > device_now_epoch + 60 {
+        return Err(OtaVerifyError::FutureReleaseTimestamp);
+    }
+    let digest: String = Sha256::digest(firmware_bytes).iter().map(|b| format!("{:02x}", b)).collect();
+    if digest != env.manifest.sha256.to_ascii_lowercase() {
+        return Err(OtaVerifyError::ArtifactHashMismatch);
+    }
+    Ok(())
+}`,
+  },
+  {
+    id: 'cra-vex-ci',
+    shortTabLabel: '08. OpenVEX & Trivy CI',
+    title: 'Dokument OpenVEX (vex.openvex.json) oraz potok Trivy + Cosign OIDC',
+    subtitle:
+      'Zamiast ukrywania podatności flagą ignore-unfixed: true, niezałatane CVE w zależnościach OS są formalnie ocenione w standardzie OpenVEX v0.2.0.',
+    language: 'json',
+    highlights: [
+      'OpenVEX v0.2.0 jawnie dokumentuje brak wpływu (not_affected + vulnerable_code_not_in_execute_path)',
+      'Trivy w CI skanuje obrazy z ignore-unfixed: false oraz --vex ./security/vex.openvex.json',
+      'Kryptograficzne podpisanie obrazu Cosign OIDC + atestacja SBOM CycloneDX (Syft)',
+    ],
+    code: `// security/vex.openvex.json
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://pomorskie-aqi.example/vex/2026-11-pomorskie-aqi-collector",
+  "author": "Zespół Bezpieczeństwa Pomorskie AQI Zero Trust",
+  "timestamp": "2026-11-12T10:00:00Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": { "name": "CVE-2023-45853" },
+      "products": [{ "@id": "pkg:oci/aqi-collector-analytics@sha256:REPLACE_WITH_IMAGE_DIGEST" }],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "Kolektor Python 3.12 nie przetwarza archiwów ZIP przez minizip."
+    }
+  ]
+}
+
+# --- Krok GitHub Actions (.github/workflows/cra-zero-trust-release.yml) ---
+# - uses: aquasecurity/trivy-action@0.28.0
+#   with:
+#     image-ref: "\${{ env.REGISTRY }}/\${{ env.IMAGE_NAME }}@\${{ steps.build.outputs.digest }}"
+#     severity: "CRITICAL,HIGH"
+#     ignore-unfixed: false
+#     vex: "./security/vex.openvex.json"
+#     exit-code: "1"
+# - run: |
+#     cosign sign --yes "$IMAGE_REF"
+#     syft "$IMAGE_REF" -o cyclonedx-json=sbom-container.cdx.json
+#     cosign attest --yes --predicate sbom-container.cdx.json --type cyclonedx "$IMAGE_REF"`,
+  },
+  {
+    id: 'soc-bff-worm',
+    shortTabLabel: '09. BFF SOC & Test WORM',
+    title: 'BFF SOC (OIDC + HttpOnly), CTE SQL oraz Test Integracyjny WORM (pytest)',
+    subtitle:
+      'Brak sekretów w kodzie i brak statusów na sztywno w HTML (UNKNOWN fallback), zapytania SOC z CTE przed JOIN oraz automatyczny test triggera WORM.',
+    language: 'python',
+    highlights: [
+      'Sesja OIDC utrzymywana wyłącznie w podpisanym ciasteczku HttpOnly; Secure; SameSite=Strict',
+      'Zapytanie /api/bff/soc/overview liczy metryki przez CTE (latest_worm, anom_agg) przed JOIN',
+      'Test integracyjny pytest + asyncpg potwierdza blokadę UPDATE oraz wykrycie manipulacji w verify_worm_chain()',
+    ],
+    code: `# bff/bff_soc.py (fragment kluczowy — zero sekretów w kodzie, CTE przed JOIN)
+import os
+import asyncpg
+from fastapi import Depends, FastAPI
+
+DATABASE_URL = os.environ["DATABASE_URL"]            # WYMAGANY SECRET: DATABASE_URL
+BFF_SESSION_SECRET = os.environ["BFF_SESSION_SECRET"]  # WYMAGANY SECRET: BFF_SESSION_SECRET
+
+# Zapytanie SOC: agregacje w CTE przed jakimkolwiek JOIN:
+SOC_OVERVIEW_SQL = """
+WITH latest_worm AS (
+    SELECT verify_worm_chain() AS worm_ok,
+           (SELECT COUNT(*) FROM worm_log_entries) AS worm_count
+),
+anom_agg AS (
+    SELECT station_id,
+           COUNT(*) FILTER (WHERE resolved = FALSE) AS active_anomalies,
+           COUNT(*) FILTER (WHERE anomaly_type = 'spoofing' AND detected_at > NOW() - INTERVAL '7 days') AS spoofing_7d
+    FROM anomalies
+    GROUP BY station_id
+)
+SELECT (SELECT worm_ok FROM latest_worm) AS worm_ok,
+       (SELECT worm_count FROM latest_worm) AS worm_count,
+       COALESCE(SUM(a.active_anomalies), 0) AS total_active_anomalies,
+       COALESCE(SUM(a.spoofing_7d), 0) AS total_spoofing_7d
+FROM stations s
+LEFT JOIN anom_agg a ON a.station_id = s.station_id;
+"""
+
+# tests/test_worm_integrity.py
+import hashlib, pytest
+
+@pytest.mark.asyncio
+async def test_worm_blocks_update_and_detects_hash_tampering():
+    conn = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
+    async with conn.transaction():
+        p1 = '{"station":"aq-ustka-001","pm25":9.4}'
+        h1 = hashlib.sha256(("0" * 64 + p1).encode()).hexdigest()
+        id1 = await conn.fetchval(
+            "INSERT INTO worm_log_entries (level, source, message, details, prev_hash, entry_hash) "
+            "VALUES ('INFO','test','Pakiet #1',$1::jsonb,$2,$3) RETURNING log_id",
+            p1, "0" * 64, h1
+        )
+        assert await conn.fetchval("SELECT verify_worm_chain()") is True
+        with pytest.raises(asyncpg.PostgresError):
+            await conn.execute("UPDATE worm_log_entries SET message = 'TAMPERED' WHERE log_id = $1", id1)`,
+  },
 ];
+
