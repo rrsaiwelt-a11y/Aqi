@@ -1,203 +1,188 @@
+<div align="center">
+
 # Pomorskie AQI Zero Trust
 
-System telemetrii jakości powietrza (AQI) zbudowany w architekturze Zero Trust, przeznaczony do monitorowania, analizy i wizualizacji danych środowiskowych dla województwa pomorskiego. Aplikacja łączy dashboard telemetrii, symulację pakietów MQTT, detekcję anomalii oraz audyt logów WORM w jednej, spójnej powierzchni użytkownika.
+### Environmental telemetry, anomaly insight, and verifiable-by-design security.
 
-## Opis projektu
+A polished Angular workspace for exploring air-quality telemetry across Poland’s Pomeranian region—bringing together an AQI dashboard, Zero Trust packet simulation, anomaly analysis, WORM audit concepts, and system architecture.
 
-Projekt przedstawia nowoczesny system obserwacji jakości powietrza z naciskiem na bezpieczeństwo, zgodność i weryfikowalność danych. W praktyce obejmuje:
+[Explore the repository](https://github.com/rrsaiwelt-a11y/Aqi) · [Report an issue](https://github.com/rrsaiwelt-a11y/Aqi/issues)
 
-- monitoring AQI w czasie rzeczywistym dla wybranych lokalizacji,
-- modelowanie scenariuszy bezpieczeństwa w oparciu o architekturę Zero Trust,
-- analizę anomalii i nieprawidłowych wzorców danych,
-- symulację ścieżki danych od czujników do analityki i audytu,
-- prezentację architektury systemu, schematów DDL i mechanizmu podpisów Ed25519.
+[![Angular](https://img.shields.io/badge/Angular-21-DD0031?logo=angular&logoColor=white)](https://angular.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
+[![Tests](https://img.shields.io/badge/tests-Vitest-6E9F18?logo=vitest&logoColor=white)](https://vitest.dev/)
+[![License](https://img.shields.io/badge/license-not_specified-lightgrey)](#license)
 
-Aplikacja jest zrealizowana jako frontend Angular z komponentami wizualnymi oraz warstwą logiki biznesowej zarządzającą stanem telemetrycznym i scenariuszami bezpieczeństwa.
+</div>
 
-## Główne funkcje
+---
 
-- Dashboard AQI z podsumowaniem stanu środowiska i lokalizacji
-- Symulator Zero Trust do testowania pakietów MQTT i scenariuszy bezpieczeństwa
-- Moduł detekcji anomalii na podstawie nieprawidłowych wzorców telemetrii
-- Audyt logu WORM z historią i kontrolą integralności wpisów
-- Widok architektury systemu z opisem komponentów i modelu danych
-- Integracja z Google Maps do wizualizacji lokalizacji oraz kontekstu geograficznego
-- Szybkie uruchamianie symulacji z poziomu głównego interfejsu aplikacji
+## Product overview
 
-## Stack technologiczny
+**Pomorskie AQI Zero Trust** is an interactive application concept for understanding how environmental telemetry can be observed and evaluated through a security-first lens. It combines operational-style views with an explorable reference architecture for locations including Ustka, Słupsk, and the Tricity area.
 
-- Angular 21
-- TypeScript 5.9
-- Angular Material i CDK
-- Tailwind CSS
-- RxJS
-- Express / SSR
-- Recharts
-- Google Maps JavaScript API
-- ESLint i Angular ESLint
-- Vitest
+The workspace is organized around five views:
 
-## Architektura aplikacji
+| View | What it offers |
+| --- | --- |
+| **AQI Dashboard** | A geographic and at-a-glance view of air-quality telemetry. |
+| **Zero Trust Simulator** | An interactive way to exercise telemetry packet scenarios. |
+| **Anomaly Detection** | A workspace for inspecting unusual telemetry patterns. |
+| **WORM Audit** | An interface for exploring tamper-evident audit-log concepts. |
+| **Architecture & DDL** | Reference material for system architecture, TimescaleDB DDL, and Ed25519 signing. |
 
-Projekt ma strukturę typową dla nowoczesnego frontendu Angular:
+> **Scope note:** This repository contains a frontend application and demonstrator. Security terms such as mTLS, Ed25519, and WORM describe the system model and architecture presented by the project; do not treat the UI alone as proof of a production security deployment or a live AQI data feed.
 
-```text
-/
-├── src/
-│   ├── app/
-│   │   ├── core/
-│   │   │   ├── architecture-blueprints.ts
-│   │   │   ├── google-maps-loader.ts
-│   │   │   ├── telemetry-store.ts
-│   │   │   ├── zero-trust-engine.ts
-│   │   │   └── zero-trust-engine.test.ts
-│   │   ├── views/
-│   │   │   ├── anomalies-view.ts
-│   │   │   ├── architecture-view.ts
-│   │   │   ├── dashboard-view.ts
-│   │   │   ├── simulator-view.ts
-│   │   │   └── worm-audit-view.ts
-│   │   ├── app.ts
-│   │   ├── app.html
-│   │   ├── app.css
-│   │   ├── app.routes.ts
-│   │   ├── app.config.ts
-│   │   └── app.config.server.ts
-│   ├── index.html
-│   ├── main.ts
-│   ├── main.server.ts
-│   ├── server.ts
-│   ├── styles.css
-├── public/
-│   ├── assets/
-│   └── favicon.ico
-├── .env.example
-├── .gitignore
-├── .postcssrc.json
-├── angular.json
-├── eslint.config.js
-├── metadata.json
-├── package.json
-├── tsconfig.json
-├── tsconfig.app.json
-├── tsconfig.spec.json
-├── bun.lock
-└── README.md
-```
+## Demo & screenshots
 
-Najważniejsze elementy:
+No public hosted demo URL is currently configured. Run the application locally using the instructions below to explore it.
 
-- `src/app/core` — logika biznesowa, magazyn stanu, mechanizmy bezpieczeństwa i artefakty architektury
-- `src/app/views` — główne widoki aplikacji: Dashboard, Symulator, Anomalie, WORM, Architektura
-- `src/app/app.ts` — główny komponent aplikacji i nawigacja pomiędzy zakładkami
-- `public/` — zasoby statyczne, ikony i aktywa frontendowe
+The repository includes these preview images:
 
-## Wymagania środowiskowe
+<div align="center">
 
-Do uruchomienia projektu wymagany jest:
+| Preview 1 | Preview 2 | Preview 3 |
+| --- | --- | --- |
+| ![Pomorskie AQI Zero Trust preview](public/assets/aistudio/image_717dc2d6.png) | ![Pomorskie AQI Zero Trust preview](public/assets/aistudio/image_9dc195d3.png) | ![Pomorskie AQI Zero Trust preview](public/assets/aistudio/image_cb270541.png) |
 
-- Node.js 20+
-- npm lub Bun
-- dostępną konfigurację kluczy API w środowisku uruchomieniowym
+</div>
 
-## Konfiguracja środowiska
+## Technology
 
-Skopiuj plik `.env.example` do lokalnego środowiska i uzupełnij wartości:
+- **Angular 21** with standalone components and signals
+- **TypeScript 5.9** and **RxJS 7**
+- **Angular Material/CDK** and **Tailwind CSS 4**
+- **Google Maps** integration for geographic context
+- **Express 5** and Angular SSR
+- **Vitest** and **jsdom** for tests
+- **ESLint** / Angular ESLint for linting
+
+## Getting started
+
+### Prerequisites
+
+- Node.js compatible with the Angular 21 toolchain (Node.js 20.19+ recommended)
+- npm, or Bun if preferred
+- API credentials for integrations you intend to use (see [Environment configuration](#environment-configuration))
+
+### Install and run
 
 ```bash
-cp .env.example .env
-```
-
-Przykładowe zmienne:
-
-```dotenv
-GEMINI_API_KEY="MY_GEMINI_API_KEY"
-APP_URL="MY_APP_URL"
-GOOGLE_MAPS_API_KEY="MY_GOOGLE_MAPS_API_KEY"
-```
-
-Uwaga:
-
-- `GEMINI_API_KEY` jest wymagany dla wywołań API Gemini,
-- `APP_URL` służy do odwołań self-referential oraz callbacków,
-- `GOOGLE_MAPS_API_KEY` jest niezbędny dla widoku mapy i integracji Google Maps.
-
-## Uruchomienie lokalne
-
-Zainstaluj zależności:
-
-```bash
+git clone https://github.com/rrsaiwelt-a11y/Aqi.git
+cd Aqi
 npm install
-```
-
-Uruchom aplikację w trybie deweloperskim:
-
-```bash
 npm start
 ```
 
-Alternatywnie, jeśli korzystasz z Bun:
+The Angular development server is available at `http://localhost:4200` by default.
+
+For the repository's network-accessible development command (port `3000`):
+
+```bash
+npm run dev
+```
+
+With Bun:
 
 ```bash
 bun install
 bun run dev
 ```
 
-Aplikacja zostanie uruchomiona lokalnie z portem domyślnym wykorzystywanym przez projekt oraz konfigurowanym hostem sieci lokalnej.
+## Environment configuration
 
-## Skrypty dostępne
-
-W `package.json` zdefiniowane są następujące główne skrypty:
+The project includes an `.env.example` describing the expected variables. Create a local environment file and provide values appropriate to your deployment:
 
 ```bash
-npm run start      # uruchomienie aplikacji
-npm run dev        # uruchomienie z konfiguracją deweloperską i hostem sieci lokalnej
-npm run build      # kompilacja produkcyjna
-npm run watch      # watch mode build
-npm run test       # uruchomienie testów
-npm run lint       # walidacja kodu ESLint
+cp .env.example .env
 ```
 
-## Testowanie
+```dotenv
+GEMINI_API_KEY="your-gemini-api-key"
+APP_URL="http://localhost:4200"
+GOOGLE_MAPS_API_KEY="your-google-maps-api-key"
+```
 
-Projekt zawiera testy jednostkowe dla części logiki bezpieczeństwa i architektury systemu, w tym dla mechanizmu `zero-trust-engine`.
+| Variable | Purpose |
+| --- | --- |
+| `GEMINI_API_KEY` | Used for Gemini API calls. Keep this secret and never commit a real key. |
+| `APP_URL` | Base URL used by the hosted application for self-referential links and endpoints. |
+| `GOOGLE_MAPS_API_KEY` | Enables Google Maps functionality in the dashboard. Restrict the key to the required APIs and origins. |
+
+In Google AI Studio deployments, some values may be injected through the platform's secrets/runtime configuration. Follow the deployment environment's guidance rather than placing secrets in source control.
+
+## Developer commands
+
+| Command | Description |
+| --- | --- |
+| `npm start` | Start the Angular development server. |
+| `npm run dev` | Start the app on port `3000`, bound to `0.0.0.0`. |
+| `npm run build` | Create a production build. |
+| `npm run watch` | Build in development watch mode. |
+| `npm test` | Run the configured test suite. |
+| `npm run lint` | Run Angular linting. |
+| `npm run serve:ssr:app` | Serve the generated SSR server bundle (after a compatible build). |
+
+## Architecture & code map
+
+```text
+src/
+├── app/
+│   ├── core/
+│   │   ├── architecture-blueprints.ts  # Architecture reference content
+│   │   ├── google-maps-loader.ts       # Maps loading integration
+│   │   ├── telemetry-store.ts          # Shared application state and interactions
+│   │   ├── zero-trust-engine.ts        # Zero Trust scenario logic
+│   │   └── zero-trust-engine.test.ts   # Engine tests
+│   ├── views/
+│   │   ├── anomalies-view.ts
+│   │   ├── architecture-view.ts
+│   │   ├── dashboard-view.ts
+│   │   ├── simulator-view.ts
+│   │   └── worm-audit-view.ts
+│   ├── app.ts                          # Root component and workspace navigation
+│   ├── app.html
+│   ├── app.config.ts
+│   └── app.config.server.ts
+├── main.ts
+├── main.server.ts
+├── server.ts                            # Express/SSR entry point
+└── styles.css
+public/
+└── assets/aistudio/                     # Preview images
+```
+
+The top-level navigation is managed by the root component and `TelemetryStore`; workspace views are imported as standalone components. `app.routes.ts` is currently empty, so the primary workspace navigation uses application state rather than URL routes.
+
+## Security & data-handling notes
+
+This project explores security concepts relevant to telemetry systems, including device/data verification, Ed25519 signatures, MQTT over mTLS, anomaly detection, and immutable/WORM-style audit history. Before using it with real devices or sensitive data:
+
+- Treat the current application as a demonstrator until production integrations and controls are independently implemented and reviewed.
+- Keep API keys and private signing material out of the repository, browser bundle, logs, and screenshots.
+- Restrict Google Maps keys by API and application origin.
+- Review server-side handling, authentication, authorization, transport security, key rotation, retention, and audit integrity for the actual deployment.
+- Validate telemetry against trusted sources; a dashboard or simulation is not an authoritative measurement source.
+
+## Contributing
+
+Contributions are welcome. For substantial changes, open an issue first to discuss the proposed direction. Please include relevant tests and run the applicable checks before submitting a pull request:
 
 ```bash
-npm run test
+npm test
+npm run lint
+npm run build
 ```
 
-## Bezpieczeństwo i model Zero Trust
+## License
 
-Aplikacja została zaprojektowana pod kątem scenariuszy bezpieczeństwa i zaufania zerowego:
-
-- weryfikacja integralności danych i zdarzeń,
-- kontrola pochodzenia i prawidłowości pakietów telemetrycznych,
-- analiza anomalii jako mechanizmu wykrywania podejrzanych wzorców,
-- audyt logów w modelu WORM z zachowaniem historyczności wpisów,
-- wsparcie dla modelu podpisów Ed25519 oraz bezpiecznej komunikacji w środowisku telemetrii.
-
-## Licencja
-
-Repozytorium nie zawiera obecnie pliku licencji. Jeśli projekt ma być publikowany publicznie, zaleca się dodanie odpowiedniej licencji zgodnie z wymaganiami organizacji lub użytkowników.
-
-## Kontakt i rozwój
-
-Projekt jest przygotowany do dalszego rozwoju jako aplikacja demonstracyjna / analityczna dla środowiska AQI. W razie dalszych prac zaleca się rozwijanie w kierunku:
-
-- integracji z realnym źródłem danych MQTT lub REST,
-- rozszerzenia modeli detekcji anomalii,
-- dodania archiwum danych historii i eksportów CSV/JSON,
-- obsługi uwierzytelniania, RBAC i infrastruktury zabezpieczeń.
-
-## Podsumowanie
-
-Pomorskie AQI Zero Trust to nowoczesna aplikacja prezentacyjno-analityczna łącząca monitoring środowiska, bezpieczeństwo infrastruktury i wizualizację danych w jednym systemie. Jej głównym celem jest pokazanie, jak telemetria jakości powietrza może być połączona z mechanizmami bezpieczeństwa typu Zero Trust, weryfikowalnością danych oraz audytem systemowym.
+No license file is currently present in this repository. Unless a license is added, reuse, redistribution, and modification are not explicitly granted. Please contact the repository owner before using this code outside the terms of GitHub's default repository access.
 
 ---
 
-Dla potrzeb dalszego rozwoju można łatwo uzupełnić dokumentację o:
+<div align="center">
 
-- instrukcję wdrożenia produkcyjnego,
-- opis API i integracji z backendem,
-- diagram architektury systemu,
-- przykłady scenariuszy testowych i monitorowania.
+**A clearer view of air quality. A stronger model for trustworthy telemetry.**
+
+</div>
