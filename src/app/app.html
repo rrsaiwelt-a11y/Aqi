@@ -1,13 +1,13 @@
-<div class="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
+<div class="min-h-screen flex flex-col bg-[#F8FAFC] dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-200">
   @if (mapsQuotaExceeded()) {
-    <div class="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+    <div class="bg-amber-50 dark:bg-amber-950/70 border-b border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
       <span>
         Google Maps Platform quota reached. If you are the app owner, visit
         <a
           href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
           target="_blank"
           rel="noopener noreferrer"
-          class="underline font-semibold text-amber-950 hover:text-amber-800"
+          class="underline font-semibold text-amber-950 dark:text-amber-100 hover:text-amber-800 dark:hover:text-amber-300"
         >
           maps developer site
         </a>
@@ -17,27 +17,28 @@
   }
 
   <!-- Strict 3-Zone Top Bar Contract -->
-  <header class="bg-white border-b border-slate-200 px-6 py-4">
-    <div class="max-w-[1440px] mx-auto flex items-center justify-between gap-8">
+  <header class="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-5 py-3.5 transition-colors duration-200">
+    <div class="max-w-[1440px] mx-auto flex flex-wrap lg:flex-nowrap items-center justify-between gap-3 lg:gap-4">
       <!-- Zone 1: Single text element wordmark -->
       <a
         href="#top"
         (click)="$event.preventDefault(); store.setActiveTab('dashboard')"
-        class="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+        class="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
       >
         Pomorskie AQI Zero Trust
       </a>
 
-      <!-- Zone 2: 5 concise single-line text navigation links -->
-      <nav class="flex items-center gap-6 text-sm font-medium text-slate-600 overflow-x-auto" aria-label="Główna nawigacja">
+      <!-- Zone 2: Concise single-line navigation links -->
+      <nav class="flex items-center gap-3.5 xl:gap-4 text-xs lg:text-[13px] font-medium text-slate-600 dark:text-slate-400 overflow-x-auto" aria-label="Główna nawigacja">
         @for (item of navItems; track item.id) {
           <button
             type="button"
+            [attr.data-testid]="'nav-tab-' + item.id"
             (click)="store.setActiveTab(item.id)"
             [class]="
               store.activeTab() === item.id
-                ? 'text-slate-900 font-semibold border-b-2 border-sky-700 pb-0.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer'
-                : 'text-slate-600 hover:text-slate-900 pb-0.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer'
+                ? 'text-slate-900 dark:text-white font-semibold border-b-2 border-sky-700 dark:border-sky-400 pb-0.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 pb-0.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer'
             "
           >
             {{ item.label }}
@@ -45,15 +46,54 @@
         }
       </nav>
 
-      <!-- Zone 3: 1 primary action -->
-      <div class="flex items-center shrink-0">
+      <!-- Zone 3: Google Auth + Theme Toggle + Primary Action -->
+      <div class="flex items-center gap-2 shrink-0">
+        @if (firebaseStore.isSignedIn()) {
+          <button
+            type="button"
+            data-testid="header-google-signout-btn"
+            (click)="firebaseStore.signOutOperator()"
+            title="Wyloguj operatora Google"
+            class="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/70 hover:bg-emerald-100 dark:hover:bg-emerald-900 border border-emerald-200 dark:border-emerald-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <mat-icon class="!text-sm !w-4 !h-4 leading-none">verified_user</mat-icon>
+            <span class="hidden xl:inline max-w-[110px] truncate">{{ firebaseStore.operatorName() }}</span>
+            <mat-icon class="!text-sm !w-4 !h-4 leading-none opacity-75">logout</mat-icon>
+          </button>
+        } @else {
+          <button
+            type="button"
+            data-testid="header-google-signin-btn"
+            [disabled]="firebaseStore.authBusy()"
+            (click)="firebaseStore.signInWithGoogle()"
+            class="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            <mat-icon class="!text-sm !w-4 !h-4 leading-none">account_circle</mat-icon>
+            <span class="hidden xl:inline">{{ firebaseStore.authBusy() ? 'Logowanie...' : 'Zaloguj Google' }}</span>
+          </button>
+        }
+
+        <button
+          type="button"
+          data-testid="dark-mode-toggle-btn"
+          [attr.aria-pressed]="store.isDarkMode()"
+          aria-label="Przełącz tryb ciemny"
+          (click)="store.toggleThemeMode()"
+          class="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <mat-icon class="!text-sm !w-4 !h-4 leading-none">
+            {{ store.isDarkMode() ? 'light_mode' : 'dark_mode' }}
+          </mat-icon>
+          <span class="hidden md:inline">{{ store.isDarkMode() ? 'Jasny' : 'Ciemny' }}</span>
+        </button>
+
         <button
           type="button"
           (click)="openQuickSimulation()"
-          class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 dark:bg-sky-600 rounded-lg hover:bg-slate-800 dark:hover:bg-sky-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <mat-icon class="!text-sm !w-4 !h-4 leading-none">bolt</mat-icon>
-          <span>Symuluj pakiet MQTT</span>
+          <span>Symuluj MQTT</span>
         </button>
       </div>
     </div>
@@ -64,6 +104,12 @@
     @switch (store.activeTab()) {
       @case ('dashboard') {
         <app-dashboard-view />
+      }
+      @case ('corridor-3d') {
+        <app-corridor-3d-view />
+      }
+      @case ('ai-assistant') {
+        <app-ai-assistant-view />
       }
       @case ('simulator') {
         <app-simulator-view />
@@ -81,8 +127,8 @@
   </main>
 
   <!-- Quiet Minimal Footer -->
-  <footer class="bg-white border-t border-slate-200 px-6 py-4 mt-12">
-    <div class="max-w-[1440px] mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-slate-500">
+  <footer class="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-6 py-4 mt-12 transition-colors duration-200">
+    <div class="max-w-[1440px] mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
       <span>
         System Telemetrii Jakości Powietrza (AQI) — Architektura Zero Trust (Województwo Pomorskie: Ustka · Słupsk · Trójmiasto)
       </span>
@@ -90,19 +136,132 @@
         <button
           type="button"
           (click)="store.setActiveTab('architecture')"
-          class="hover:text-slate-900 underline cursor-pointer"
+          class="hover:text-slate-900 dark:hover:text-slate-100 underline cursor-pointer"
         >
           Schemat DDL TimescaleDB i Kod Ed25519
         </button>
         <span>·</span>
         <button
           type="button"
-          (click)="store.setActiveTab('worm-audit')"
-          class="hover:text-slate-900 underline cursor-pointer"
+          (click)="store.openAuditWorkspace('mtls')"
+          class="hover:text-slate-900 dark:hover:text-slate-100 underline cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-600 rounded"
         >
-          Audyt Logu WORM
+          Panel mTLS i Audyt Zmian
         </button>
       </div>
     </div>
   </footer>
+
+  <!-- Accessible Stacked Toast Notifications (AQI Thresholds & Zero Trust Events) -->
+  @if (store.activeToasts().length > 0) {
+    <section
+      data-testid="toast-notifications-stack"
+      aria-label="Powiadomienia o przekroczeniach progów AQI i zdarzeniach bezpieczeństwa"
+      aria-live="polite"
+      class="fixed bottom-4 right-4 z-50 w-[calc(100%-2rem)] max-w-sm flex flex-col gap-2 pointer-events-none"
+    >
+      @if (store.activeToasts().length > 1) {
+        <div class="flex justify-end pointer-events-auto">
+          <button
+            type="button"
+            data-testid="toast-clear-all-btn"
+            (click)="store.clearAllToasts()"
+            class="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-200 bg-slate-900/95 hover:bg-slate-800 border border-slate-700 rounded-md shadow-sm transition-colors cursor-pointer"
+          >
+            <mat-icon class="!text-xs !w-3.5 !h-3.5 leading-none">clear_all</mat-icon>
+            <span>Wyczyść wszystkie ({{ store.activeToasts().length }})</span>
+          </button>
+        </div>
+      }
+
+      @for (toast of store.activeToasts(); track toast.id; let isFirst = $first) {
+        <div
+          [attr.data-testid]="isFirst ? 'global-toast-banner' : 'toast-item'"
+          [attr.data-toast-tone]="toast.tone"
+          [attr.data-station-code]="toast.stationCode ?? ''"
+          [attr.role]="toast.tone === 'danger' || toast.tone === 'warning' ? 'alert' : 'status'"
+          [class]="
+            toast.tone === 'danger'
+              ? 'pointer-events-auto bg-slate-900 text-white border border-rose-500/70 rounded-xl px-3.5 py-3 shadow-lg flex items-start gap-2.5 transition-all duration-200'
+              : toast.tone === 'warning'
+              ? 'pointer-events-auto bg-slate-900 text-white border border-amber-500/70 rounded-xl px-3.5 py-3 shadow-lg flex items-start gap-2.5 transition-all duration-200'
+              : toast.tone === 'success'
+              ? 'pointer-events-auto bg-slate-900 text-white border border-emerald-500/60 rounded-xl px-3.5 py-3 shadow-lg flex items-start gap-2.5 transition-all duration-200'
+              : 'pointer-events-auto bg-slate-900 text-white border border-slate-700 rounded-xl px-3.5 py-3 shadow-lg flex items-start gap-2.5 transition-all duration-200'
+          "
+        >
+          <mat-icon
+            [class]="
+              toast.tone === 'danger'
+                ? '!text-rose-400 shrink-0 mt-0.5'
+                : toast.tone === 'warning'
+                ? '!text-amber-400 shrink-0 mt-0.5'
+                : toast.tone === 'success'
+                ? '!text-emerald-400 shrink-0 mt-0.5'
+                : '!text-sky-400 shrink-0 mt-0.5'
+            "
+          >
+            {{
+              toast.tone === 'danger'
+                ? 'gpp_bad'
+                : toast.tone === 'warning'
+                ? 'warning'
+                : toast.tone === 'success'
+                ? 'check_circle'
+                : 'info'
+            }}
+          </mat-icon>
+          <div class="flex-1 min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-semibold text-white">{{ toast.title }}</span>
+              @if (toast.aqiValue !== undefined && toast.thresholdValue !== undefined) {
+                <span
+                  data-testid="toast-aqi-threshold-readout"
+                  [class]="
+                    toast.tone === 'danger'
+                      ? 'px-1.5 py-0.5 rounded text-[10px] font-mono font-bold tabular-nums bg-rose-500/20 text-rose-200 border border-rose-400/40 whitespace-nowrap'
+                      : 'px-1.5 py-0.5 rounded text-[10px] font-mono font-bold tabular-nums bg-amber-500/20 text-amber-200 border border-amber-400/40 whitespace-nowrap'
+                  "
+                >
+                  AQI {{ toast.aqiValue }} &gt; próg {{ toast.thresholdValue }}
+                </span>
+              }
+              @if (toast.badgeLabel) {
+                <span
+                  [class]="
+                    toast.badgeLabel.includes('Symulacja')
+                      ? 'px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/40 whitespace-nowrap'
+                      : 'px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-800 text-slate-200 border border-slate-600 whitespace-nowrap'
+                  "
+                >
+                  {{ toast.badgeLabel }}
+                </span>
+              }
+            </div>
+            <p class="text-[11px] text-slate-300 mt-1 leading-snug">{{ toast.detail }}</p>
+            @if (toast.stationCode) {
+              <div class="mt-2.5 flex items-center gap-3">
+                <button
+                  type="button"
+                  (click)="store.inspectStationFromToast(toast.stationCode)"
+                  class="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-300 hover:text-sky-200 transition-colors cursor-pointer"
+                >
+                  <mat-icon class="!text-xs !w-3.5 !h-3.5 leading-none">place</mat-icon>
+                  <span>Pokaż stację na mapie</span>
+                </button>
+              </div>
+            }
+          </div>
+          <button
+            type="button"
+            (click)="store.dismissToast(toast.id)"
+            aria-label="Zamknij powiadomienie"
+            class="text-slate-400 hover:text-white cursor-pointer shrink-0 p-0.5 rounded"
+          >
+            <mat-icon class="!text-sm !w-4 !h-4 leading-none">close</mat-icon>
+          </button>
+        </div>
+      }
+    </section>
+  }
 </div>

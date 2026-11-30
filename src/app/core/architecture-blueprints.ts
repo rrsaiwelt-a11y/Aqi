@@ -76,6 +76,96 @@ export const CRA_NIS2_COMPLIANCE_MATRIX: readonly ComplianceMatrixRow[] = [
   },
 ];
 
+export interface ThreatModelRiskRow {
+  id: string;
+  gapTitle: string;
+  riskLevel: 'critical' | 'high' | 'medium';
+  riskLabel: string;
+  strideCategory: string;
+  impactDescription: string;
+  mitigationStrategy: string;
+}
+
+export const THREAT_MODEL_RISK_MATRIX: readonly ThreatModelRiskRow[] = [
+  {
+    id: 'risk-key-compromise',
+    gapTitle: '1. Kompromitacja sensora z ważnym kluczem (TPM / Ed25519)',
+    riskLevel: 'critical',
+    riskLabel: 'Krytyczne',
+    strideCategory: 'Spoofing / Tampering (MITRE T0831)',
+    impactDescription:
+      'Poprawny podpis Ed25519 potwierdza wyłącznie tożsamość nadawcy, a nie fizyczną prawdziwość pomiaru po przejęciu firmware lub manipulacji czujnikiem optycznym.',
+    mitigationStrategy:
+      'Zdalna atestacja TPM 2.0 (PCR quote), sprzętowy Secure Boot, ocena korelacji Poziomu 1/2 oraz natychmiastowe odwołanie certyfikatu mTLS na liście CRL.',
+  },
+  {
+    id: 'risk-incomplete-zt',
+    gapTitle: '2. Niepełna implementacja Zero Trust (poza transportem mTLS)',
+    riskLevel: 'critical',
+    riskLabel: 'Krytyczne',
+    strideCategory: 'Elevation of Privilege (ZT-CP-01..04)',
+    impactDescription:
+      'Brak ciągłej oceny stanu urządzenia (Device Posture), automatycznej krótkoczasowej rotacji SVID oraz granularnego ABAC zwiększa powierzchnię ataku po kradzieży poświadczeń.',
+    mitigationStrategy:
+      'Integracja SPIFFE/SPIRE (rotacja X.509 SVID co 1h), ścisłe reguły ACL Brokera MQTT (:8883) per CN oraz BFF z OIDC + HttpOnly.',
+  },
+  {
+    id: 'risk-data-poisoning',
+    gapTitle: '3. Data Poisoning i długotrwałe zatruwanie modeli analitycznych',
+    riskLevel: 'critical',
+    riskLabel: 'Krytyczne',
+    strideCategory: 'Tampering / Evasion (MITRE AML.T0020)',
+    impactDescription:
+      'Subtelne, wielodniowe zawyżanie lub dryfowanie pomiarów z poprawnie uwierzytelnionego węzła potrafi przesunąć progi adaptacyjne i ukryć przyszłe ataki.',
+    mitigationStrategy:
+      'Bramka kwarantanny danych treningowych (wykluczenie pomiarów spoza pasma ufności sąsiadów), walidacja out-of-band i odporne estymatory medianowe.',
+  },
+  {
+    id: 'risk-reference-trust',
+    gapTitle: '4. Nadmierne zaufanie do stacji referencyjnych (GIOŚ / Airly)',
+    riskLevel: 'high',
+    riskLabel: 'Wysokie',
+    strideCategory: 'Information Integrity / Availability',
+    impactDescription:
+      'Awaria lub błędna kalibracja stacji referencyjnej w Ustce lub Gdańsku może wywołać kaskadę fałszywych alarmów Poziomu 1 albo zamaskować spoofing.',
+    mitigationStrategy:
+      'Quorum wieloźródłowe (GIOŚ + Airly + własne węzły brzegowe), ważony konsensus przestrzenny i automatyczna degradacja pojedynczej referencji.',
+  },
+  {
+    id: 'risk-key-lifecycle',
+    gapTitle: '5. Zarządzanie cyklem życia kluczy i odtwarzanie zaufania',
+    riskLevel: 'high',
+    riskLabel: 'Wysokie',
+    strideCategory: 'Repudiation / Key Lifecycle',
+    impactDescription:
+      'Luki w procedurach unieważniania, wymiany kluczy oraz re-enrollingu po incydencie wydłużają okno podatności przejętego urządzenia.',
+    mitigationStrategy:
+      'Zautomatyzowany responder OCSP/CRL w panelu mTLS, dwuetapowy re-provisioning z unieważnieniem starego serialu i audyt w change_audit_log.',
+  },
+  {
+    id: 'risk-threat-modeling',
+    gapTitle: '6. Formalne modelowanie zagrożeń (STRIDE / MITRE ICS)',
+    riskLevel: 'medium',
+    riskLabel: 'Średnie',
+    strideCategory: 'Governance & NIST 800-30',
+    impactDescription:
+      'Bez pełnej macierzy STRIDE i mapowania MITRE ATT&CK for ICS trudno udowodnić kompletność pokrycia wektorów ataku w warstwie OT/IoT.',
+    mitigationStrategy:
+      'Włączenie formalnego rejestru ryzyk STRIDE / MITRE ICS powiązanego z dowodami w CI/CD (OpenVEX, Cosign) oraz macierzą CRA/NIS2.',
+  },
+  {
+    id: 'risk-worm-preingest',
+    gapTitle: '7. Ograniczenia WORM przed etapem walidacji danych',
+    riskLevel: 'medium',
+    riskLabel: 'Średnie',
+    strideCategory: 'Integrity / Auditability',
+    impactDescription:
+      'Rejestr append-only SHA-256 chroni przed późniejszą modyfikacją wpisów, lecz nie zapobiega utrwaleniu danych zmanipulowanych u źródła przed weryfikacją.',
+    mitigationStrategy:
+      'Rozdzielenie logu zdarzeń bezpieczeństwa WORM od czystej hipertabeli pomiarowej oraz jawne oznaczanie próbek symulowanych i kwarantannowanych.',
+  },
+];
+
 export const ENERGY_SECTOR_GO_RUST_MASTER_PROMPT = `# MASTER PROMPT: System Telemetrii Zero Trust i Dwupoziomowej Detekcji Anomalii dla Sektora Energetycznego (Smart Grid / OZE / SCADA) — Stos: Rust + Go + Nowoczesny UI/UX
 
 ## ROLA I CEL

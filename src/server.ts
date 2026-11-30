@@ -5,6 +5,7 @@ import {
   writeResponseToNodeResponse,
 } from '@angular/ssr/node';
 import express from 'express';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {join} from 'node:path';
 
 import {
@@ -20,7 +21,7 @@ const browserDistFolder = join(import.meta.dirname, '../browser');
 const app = express();
 const angularApp = new AngularNodeAppEngine();
 
-app.use(express.json());
+app.use(express.json({ limit: '15mb' }));
 
 interface TimescaleSeedRow {
   station_id: string;
@@ -365,6 +366,434 @@ app.get('/api/timescaledb/stations', (req, res) => {
       'SELECT DISTINCT ON (s.station_code) s.station_id, s.station_code, s.station_name, ST_Y(s.location::geometry) AS lat, ST_X(s.location::geometry) AS lon, m.time, m.pm2_5_ug_m3, m.pm10_ug_m3, m.aqi, m.aqi_category FROM stations s JOIN measurements m ON m.station_id = s.station_id WHERE m.signature_valid = TRUE ORDER BY s.station_code, m.time DESC;',
     rows,
   });
+});
+
+// ============================================================================
+// Server-Side Gemini AI Suite (Multi-turn Chat, Search, Maps Grounding, Audio)
+// ============================================================================
+
+type AllowedChatModel = 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite';
+type SocPersona = 'soc_architect' | 'incident_responder' | 'environmental_analyst';
+
+function getGeminiClient(apiVersion?: 'v1' | 'v1beta'): GoogleGenAI {
+  const apiKey = process.env['GEMINI_API_KEY']?.trim();
+  if (!apiKey) {
+    throw new Error('MISSING_GEMINI_API_KEY');
+  }
+  return new GoogleGenAI({
+    apiKey,
+    ...(apiVersion ? { apiVersion } : {}),
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
+
+function buildSocSystemInstruction(persona: SocPersona, telemetryContext?: string): string {
+  const personaBrief: Record<SocPersona, string> = {
+    soc_architect:
+      'Jesteś starszym architektem Zero Trust oraz ekspertem ds. regulacji CRA (Annex I) i NIS2 Art. 21 dla systemu Pomorskie AQI Zero Trust (Ustka – Słupsk – Trójmiasto). Analizujesz podpisy Ed25519, sesje mTLS MQTT (:8883), łańcuch WORM (SHA-256) oraz bezpieczeństwo łańcucha dostaw OTA/SBOM.',
+    incident_responder:
+      'Jesteś operatorem SOC reagującym na incydenty w sieci czujników Pomorskie AQI Zero Trust. Priorytetem jest kryminalistyka pakietów MQTT, rozróżnianie ataków spoofing/MITM i replay nonce od dryftu optycznego czujników SPS30 oraz formułowanie konkretnych kroków mitygacji.',
+    environmental_analyst:
+      'Jesteś analitykiem jakości powietrza i meteorologii dla korytarza nadmorskiego Ustka – Słupsk – Trójmiasto. Oceniasz stężenia PM2.5, PM10, NO2, O3, korelację przestrzenną z tłem morskim w Ustce oraz referencyjne stacje GIOŚ i Airly.',
+  };
+
+  const base =
+    `${personaBrief[persona]} Odpowiadaj zwięźle, konkretnie i technicznie po polsku. Nie wymyślaj sekretów ani kluczy.`;
+  if (telemetryContext && telemetryContext.trim().length > 0) {
+    return `${base}\n\nAktualny kontekst telemetrii stacji:\n${telemetryContext.trim().slice(0, 3500)}`;
+  }
+  return base;
+}
+
+function resolveThinkingLevel(level?: string): ThinkingLevel {
+  switch (level) {
+    case 'low':
+      return ThinkingLevel.LOW;
+    case 'high':
+      return ThinkingLevel.HIGH;
+    default:
+      return ThinkingLevel.MEDIUM;
+  }
+}
+
+function extractAiStatusCode(err: unknown): number {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (msg.includes('"code":429') || msg.includes('RESOURCE_EXHAUSTED')) return 429;
+  if (msg.includes('"code":503') || msg.includes('UNAVAILABLE')) return 503;
+  if (msg.includes('"code":404') || msg.includes('NOT_FOUND')) return 404;
+  if (msg.includes('"code":403') || msg.includes('PERMISSION_DENIED')) return 403;
+  if (msg.includes('"code":400') || msg.includes('INVALID_ARGUMENT')) return 400;
+  return 502;
+}
+
+async function withAiRetry<T>(fn: () => Promise<T>, maxRetries = 1): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      const code = extractAiStatusCode(err);
+      if (attempt < maxRetries && code === 503) {
+        await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
+function handleAiError(res: express.Response, err: unknown, fallbackMessage: string): void {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (msg === 'MISSING_GEMINI_API_KEY') {
+    res.status(503).json({
+      error: 'Klucz GEMINI_API_KEY nie jest skonfigurowany w środowisku serwera.',
+    });
+    return;
+  }
+  const code = extractAiStatusCode(err);
+  console.error('[AI API Error]', code, msg);
+  if (code === 429) {
+    res.status(429).json({
+      error:
+        'Przekroczono limit zapytań lub kwotę darmowego klucza Gemini API (HTTP 429). Spróbuj ponownie za chwilę lub sprawdź klucz API w Settings > Secrets.',
+    });
+    return;
+  }
+  if (code === 503) {
+    res.status(503).json({
+      error:
+        'Model Gemini jest chwilowo przeciążony (HTTP 503). Spróbuj ponownie za chwilę lub wybierz model gemini-3.1-flash-lite.',
+    });
+    return;
+  }
+  if (code === 403) {
+    res.status(403).json({
+      error:
+        'Odmowa dostępu Gemini API (HTTP 403). Sprawdź konfigurację klucza w Settings > Secrets.',
+    });
+    return;
+  }
+  if (code === 404) {
+    res.status(404).json({
+      error: `${fallbackMessage}: wskazany model nie jest dostępny w tej wersji API (HTTP 404).`,
+    });
+    return;
+  }
+  res.status(502).json({
+    error: `${fallbackMessage} (HTTP ${code})`,
+  });
+}
+
+app.post('/api/ai/chat', async (req, res) => {
+  try {
+    const body = req.body as {
+      messages?: { role?: string; text?: string }[];
+      model?: string;
+      persona?: string;
+      thinkingLevel?: string;
+      telemetryContext?: string;
+    };
+
+    const rawMessages = Array.isArray(body?.messages) ? body.messages : [];
+    const cleanedMessages = rawMessages
+      .filter(
+        (m): m is { role: 'user' | 'model'; text: string } =>
+          (m.role === 'user' || m.role === 'model') &&
+          typeof m.text === 'string' &&
+          m.text.trim().length > 0
+      )
+      .slice(-20)
+      .map((m) => ({
+        role: m.role,
+        text: m.text.trim().slice(0, 8000),
+      }));
+
+    if (cleanedMessages.length === 0 || cleanedMessages[cleanedMessages.length - 1].role !== 'user') {
+      res.status(400).json({ error: 'Wymagana jest co najmniej jedna wiadomość użytkownika.' });
+      return;
+    }
+
+    const requestedModel: AllowedChatModel =
+      body?.model === 'gemini-3.1-flash-lite' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
+    const persona: SocPersona =
+      body?.persona === 'incident_responder' || body?.persona === 'environmental_analyst'
+        ? body.persona
+        : 'soc_architect';
+    const thinkingLevel = resolveThinkingLevel(body?.thinkingLevel);
+
+    const history = cleanedMessages.slice(0, -1).map((m) => ({
+      role: m.role,
+      parts: [{ text: m.text }],
+    }));
+    const latestMessage = cleanedMessages[cleanedMessages.length - 1].text;
+
+    const ai = getGeminiClient();
+    const runChat = async (targetModel: AllowedChatModel) => {
+      const chat = ai.chats.create({
+        model: targetModel,
+        history,
+        config: {
+          systemInstruction: buildSocSystemInstruction(persona, body?.telemetryContext),
+          ...(targetModel === 'gemini-4-hydrogen'
+            ? { thinkingConfig: { thinkingLevel } }
+            : {}),
+        },
+      });
+      return withAiRetry(() => chat.sendMessage({ message: latestMessage }));
+    };
+
+    let modelUsed: AllowedChatModel = requestedModel;
+    let response;
+    try {
+      response = await runChat(requestedModel);
+    } catch (err) {
+      const code = extractAiStatusCode(err);
+      if (requestedModel === 'gemini-4-hydrogen' && (code === 503 || code === 429)) {
+        modelUsed = 'gemini-3.1-flash-lite';
+        response = await runChat('gemini-3.1-flash-lite');
+      } else {
+        throw err;
+      }
+    }
+
+    res.json({
+      text: response.text ?? 'Brak odpowiedzi tekstowej z modelu.',
+      modelUsed,
+      thinkingLevel: modelUsed === 'gemini-4-hydrogen' ? thinkingLevel : 'minimal',
+    });
+  } catch (err) {
+    handleAiError(res, err, 'Błąd zapytania czatu Gemini');
+  }
+});
+
+app.post('/api/ai/search', async (req, res) => {
+  try {
+    const body = req.body as { query?: string; telemetryContext?: string };
+    const query = typeof body?.query === 'string' ? body.query.trim().slice(0, 2000) : '';
+    if (!query) {
+      res.status(400).json({ error: 'Podaj zapytanie do wyszukania w sieci.' });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    let modelUsed: AllowedChatModel = 'gemini-4-hydrogen';
+    const runSearch = (targetModel: AllowedChatModel) =>
+      withAiRetry(() =>
+        ai.models.generateContent({
+          model: targetModel,
+          contents: query,
+          config: {
+            systemInstruction: buildSocSystemInstruction('environmental_analyst', body?.telemetryContext),
+            tools: [{ googleSearch: {} }],
+          },
+        })
+      );
+
+    let response;
+    try {
+      response = await runSearch('gemini-4-hydrogen');
+    } catch (err) {
+      const code = extractAiStatusCode(err);
+      if (code === 429 || code === 503) {
+        modelUsed = 'gemini-3.1-flash-lite';
+        response = await runSearch('gemini-3.1-flash-lite');
+      } else {
+        throw err;
+      }
+    }
+
+    const metadata = response.candidates?.[0]?.groundingMetadata;
+    const rawChunks = metadata?.groundingChunks ?? [];
+    const seenUris = new Set<string>();
+    const webSources: { uri: string; title: string }[] = [];
+
+    for (const chunk of rawChunks) {
+      const uri = chunk.web?.uri;
+      if (uri && !seenUris.has(uri)) {
+        seenUris.add(uri);
+        webSources.push({
+          uri,
+          title: chunk.web?.title || uri,
+        });
+      }
+    }
+
+    res.json({
+      text: response.text ?? 'Brak wyników z Google Search Grounding.',
+      modelUsed,
+      webSearchQueries: metadata?.webSearchQueries ?? [],
+      webSources: webSources.slice(0, 8),
+    });
+  } catch (err) {
+    handleAiError(res, err, 'Błąd Google Search Grounding');
+  }
+});
+
+app.post('/api/ai/maps', async (req, res) => {
+  try {
+    const body = req.body as { query?: string; lat?: number; lng?: number };
+    const query = typeof body?.query === 'string' ? body.query.trim().slice(0, 2000) : '';
+    if (!query) {
+      res.status(400).json({ error: 'Podaj zapytanie przestrzenne dla Google Maps Grounding.' });
+      return;
+    }
+
+    const latitude =
+      typeof body?.lat === 'number' && Number.isFinite(body.lat) ? body.lat : 54.47;
+    const longitude =
+      typeof body?.lng === 'number' && Number.isFinite(body.lng) ? body.lng : 17.8;
+
+    const ai = getGeminiClient();
+    let modelUsed: AllowedChatModel = 'gemini-4-hydrogen';
+    const runMaps = (targetModel: AllowedChatModel) =>
+      withAiRetry(() =>
+        ai.models.generateContent({
+          model: targetModel,
+          contents: query,
+          config: {
+            systemInstruction:
+              'Pomagasz operatorowi sieci Pomorskie AQI Zero Trust w analizie lokalizacji stacji pomiarowych, punktów referencyjnych i infrastruktury w województwie pomorskim (Ustka, Słupsk, Gdynia, Sopot, Gdańsk). Odpowiadaj po polsku.',
+            tools: [{ googleMaps: {} }],
+            toolConfig: {
+              retrievalConfig: {
+                latLng: { latitude, longitude },
+              },
+            },
+          },
+        })
+      );
+
+    let response;
+    try {
+      response = await runMaps('gemini-4-hydrogen');
+    } catch (err) {
+      const code = extractAiStatusCode(err);
+      if (code === 429 || code === 503) {
+        modelUsed = 'gemini-3.1-flash-lite';
+        response = await runMaps('gemini-3.1-flash-lite');
+      } else {
+        throw err;
+      }
+    }
+
+    const metadata = response.candidates?.[0]?.groundingMetadata;
+    const rawChunks = metadata?.groundingChunks ?? [];
+    const seenUris = new Set<string>();
+    const mapPlaces: { uri: string; title: string; snippet?: string }[] = [];
+
+    for (const chunk of rawChunks) {
+      const mapsChunk = chunk.maps;
+      const uri = mapsChunk?.uri;
+      if (uri && !seenUris.has(uri)) {
+        seenUris.add(uri);
+        const snippets = mapsChunk.placeAnswerSources?.reviewSnippets;
+        const firstSnippet =
+          Array.isArray(snippets) && snippets.length > 0
+            ? snippets[0]?.review ?? snippets[0]?.title
+            : undefined;
+        mapPlaces.push({
+          uri,
+          title: mapsChunk.title || 'Lokalizacja Google Maps',
+          snippet: typeof firstSnippet === 'string' ? firstSnippet : undefined,
+        });
+      }
+    }
+
+    res.json({
+      text: response.text ?? 'Brak odpowiedzi przestrzennej z Google Maps Grounding.',
+      modelUsed,
+      centerUsed: { latitude, longitude },
+      mapPlaces: mapPlaces.slice(0, 8),
+    });
+  } catch (err) {
+    handleAiError(res, err, 'Błąd Google Maps Grounding');
+  }
+});
+
+app.post('/api/ai/transcribe', async (req, res) => {
+  try {
+    const body = req.body as {
+      audioBase64?: string;
+      mimeType?: string;
+      prompt?: string;
+    };
+
+    const rawBase64 = typeof body?.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+    if (!rawBase64) {
+      res.status(400).json({ error: 'Brak zakodowanego strumienia audio do transkrypcji.' });
+      return;
+    }
+
+    const base64Payload = rawBase64.includes(',') ? rawBase64.split(',')[1] : rawBase64;
+    const rawMime = typeof body?.mimeType === 'string' ? body.mimeType : 'audio/webm';
+    const cleanMimeType = rawMime.split(';')[0].trim() || 'audio/webm';
+    const prompt =
+      typeof body?.prompt === 'string' && body.prompt.trim().length > 0
+        ? body.prompt.trim().slice(0, 500)
+        : 'Dokonaj dokładnej transkrypcji tego nagrania głosowego operatora SOC po polsku. Zachowaj poprawne nazwy miast pomorskich (Ustka, Słupsk, Gdynia, Sopot, Gdańsk) oraz terminy techniczne (AQI, PM2.5, PM10, Ed25519, mTLS, WORM, GIOŚ).';
+
+    const runTranscribe = async (
+      targetModel: string,
+      apiVersion?: 'v1' | 'v1beta'
+    ) => {
+      const client = getGeminiClient(apiVersion);
+      return withAiRetry(() =>
+        client.models.generateContent({
+          model: targetModel,
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: cleanMimeType,
+                  data: base64Payload,
+                },
+              },
+              { text: prompt },
+            ],
+          },
+        })
+      );
+    };
+
+    const candidates: { model: string; apiVersion?: 'v1' | 'v1beta' }[] = [
+      { model: 'gemini-3.5-transcribe', apiVersion: 'v1beta' },
+      { model: 'gemini-4-hydrogen' },
+      { model: 'gemini-3.1-flash-lite' },
+    ];
+
+    let response;
+    let modelUsed = 'gemini-4-hydrogen';
+    let lastErr: unknown;
+
+    for (const candidate of candidates) {
+      try {
+        response = await runTranscribe(candidate.model, candidate.apiVersion);
+        modelUsed = candidate.model;
+        break;
+      } catch (err) {
+        lastErr = err;
+        const code = extractAiStatusCode(err);
+        if (code === 404 || code === 503 || code === 429) {
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    if (!response) {
+      throw lastErr;
+    }
+
+    res.json({
+      transcript: (response.text ?? '').trim(),
+      modelUsed,
+      mimeType: cleanMimeType,
+    });
+  } catch (err) {
+    handleAiError(res, err, 'Błąd transkrypcji audio Gemini');
+  }
 });
 
 /**

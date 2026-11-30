@@ -1,6 +1,6 @@
 {
   "name": "Pomorskie AQI Zero Trust",
   "description": "System telemetrii jakości powietrza (AQI) w architekturze Zero Trust z podpisami Ed25519, mTLS MQTT, logiem WORM oraz dwupoziomową detekcją anomalii dla województwa pomorskiego.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

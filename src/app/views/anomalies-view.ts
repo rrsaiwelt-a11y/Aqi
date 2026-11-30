@@ -34,11 +34,16 @@ import { ENERGY_SECTOR_GO_RUST_MASTER_PROMPT } from '../core/architecture-bluepr
 import { TelemetryStore } from '../core/telemetry-store';
 import {
   AnomalyDailyPoint,
+  AnomalyRecord,
+  AnomalyRiskCategory,
+  AnomalyRiskCategorySlice,
   AnomalyType,
   AnomalyTypeStatSlice,
   ScatterStationPairId,
   StationScatterAnalysis,
   StationScatterPoint,
+  classifyAnomalyRiskCategory,
+  computeAnomalyRiskCategorySummary,
   computeAnomalyWeeklySummary,
   computeMonthlyAnomalyTimeline,
   computeStationCorrelationScatter,
@@ -52,24 +57,24 @@ import {
   template: `
     <div class="space-y-8">
       <!-- Header -->
-      <section class="bg-white border border-slate-200 rounded-xl p-6">
+      <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 transition-colors duration-200">
         <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
-            <p class="text-xs font-mono text-slate-500">
+            <p class="text-xs font-mono text-slate-500 dark:text-slate-400">
               Warstwa 6 · Dwupoziomowa Detekcja Anomalii (Tło Nadmorskie Ustka vs. Aglomeracje + Walidacja Spoofingu)
             </p>
-            <h1 class="text-xl font-bold text-slate-900 mt-1">
+            <h1 class="text-xl font-bold text-slate-900 dark:text-slate-100 mt-1">
               Korelacje Przestrzenne (Poziom 1) oraz Incydenty Czujników i Spoofingu (Poziom 2)
             </h1>
           </div>
-          <div class="flex items-center gap-1 p-1 bg-slate-100 rounded-lg" role="group" aria-label="Filtr poziomu anomalii">
+          <div class="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg" role="group" aria-label="Filtr poziomu anomalii">
             <button
               type="button"
               (click)="setLevelFilter('ALL')"
               [class]="
-                levelFilter() === 'ALL' && typeFilter() === 'ALL'
-                  ? 'px-3 py-1.5 text-xs font-semibold rounded-md bg-white text-slate-900 shadow-xs cursor-pointer whitespace-nowrap shrink-0'
-                  : 'px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 cursor-pointer whitespace-nowrap shrink-0'
+                levelFilter() === 'ALL' && typeFilter() === 'ALL' && riskCategoryFilter() === 'ALL'
+                  ? 'px-3 py-1.5 text-xs font-semibold rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs cursor-pointer whitespace-nowrap shrink-0'
+                  : 'px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap shrink-0'
               "
             >
               Wszystkie ({{ store.anomalies().length }})
@@ -79,8 +84,8 @@ import {
               (click)="setLevelFilter(1)"
               [class]="
                 levelFilter() === 1
-                  ? 'px-3 py-1.5 text-xs font-semibold rounded-md bg-white text-slate-900 shadow-xs cursor-pointer whitespace-nowrap shrink-0'
-                  : 'px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 cursor-pointer whitespace-nowrap shrink-0'
+                  ? 'px-3 py-1.5 text-xs font-semibold rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs cursor-pointer whitespace-nowrap shrink-0'
+                  : 'px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap shrink-0'
               "
             >
               Poziom 1: Przestrzenne
@@ -90,8 +95,8 @@ import {
               (click)="setLevelFilter(2)"
               [class]="
                 levelFilter() === 2
-                  ? 'px-3 py-1.5 text-xs font-semibold rounded-md bg-white text-slate-900 shadow-xs cursor-pointer whitespace-nowrap shrink-0'
-                  : 'px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 cursor-pointer whitespace-nowrap shrink-0'
+                  ? 'px-3 py-1.5 text-xs font-semibold rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs cursor-pointer whitespace-nowrap shrink-0'
+                  : 'px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap shrink-0'
               "
             >
               Poziom 2: Spoofing / Dryft
@@ -100,65 +105,114 @@ import {
         </div>
       </section>
 
-      <!-- 7-Day Statistical Summary & Recharts PieChart Section -->
+      <!-- 7-Day Statistical Summary & Recharts PieChart Section (Grouped by Risk Category) -->
       @let summary = weeklySummary();
-      <section class="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
-        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-4 border-b border-slate-200">
+      @let riskSummary = riskCategorySummary();
+      <section
+        data-testid="recharts-anomaly-pie-section"
+        class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-6 transition-colors duration-200"
+      >
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
           <div>
-            <h2 class="text-base font-semibold text-slate-900">
-              Podsumowanie Statystyczne Wykrytych Anomalii — Wykres Kołowy Recharts (Ostatni Tydzień)
+            <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">
+              @if (pieGroupingMode() === 'risk') {
+                Kategorie Ryzyka Wykrytych Anomalii — Wykres Kołowy Recharts (Urządzenie · Podpis · Sieć)
+              } @else {
+                Podsumowanie Statystyczne Wykrytych Anomalii — Wykres Kołowy Recharts (Ostatni Tydzień)
+              }
             </h2>
-            <p class="text-xs text-slate-500 mt-0.5">
-              Rozkład typów anomalii (Spoofing vs. Awaria Czujnika vs. Anomalia Przestrzenna) z ostatnich 7 dni wyrenderowany przy użyciu biblioteki Recharts. Kliknij wycinek wykresu lub wiersz kategorii, aby przefiltrować listę incydentów.
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              @if (pieGroupingMode() === 'risk') {
+                Grupowanie wykrytych anomalii według kategorii ryzyka operacyjnego: Urządzenie (czujniki SPS30), Podpis (Ed25519/MITM) oraz Sieć (mTLS/Replay/korelacja) przy użyciu Recharts. Kliknij wycinek lub kategorię, aby przefiltrować rejestr poniżej.
+              } @else {
+                Rozkład typów anomalii (Spoofing vs. Awaria Czujnika vs. Anomalia Przestrzenna) z ostatnich 7 dni wyrenderowany przy użyciu biblioteki Recharts. Kliknij wycinek wykresu lub wiersz kategorii, aby przefiltrować listę incydentów.
+              }
             </p>
           </div>
-          <span class="text-xs font-mono text-slate-500 whitespace-nowrap">
-            Okno analityczne: {{ summary.windowLabel }}
-          </span>
+
+          <div class="flex flex-wrap items-center gap-3 shrink-0">
+            <div
+              data-testid="pie-grouping-mode-toggle"
+              class="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg"
+              role="group"
+              aria-label="Grupowanie wykresu kołowego"
+            >
+              <button
+                type="button"
+                data-testid="pie-mode-risk"
+                (click)="setPieGroupingMode('risk')"
+                [class]="
+                  pieGroupingMode() === 'risk'
+                    ? 'px-3 py-1.5 text-xs font-semibold rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs cursor-pointer whitespace-nowrap shrink-0'
+                    : 'px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap shrink-0'
+                "
+              >
+                Kategorie ryzyka
+              </button>
+              <button
+                type="button"
+                data-testid="pie-mode-type"
+                (click)="setPieGroupingMode('type')"
+                [class]="
+                  pieGroupingMode() === 'type'
+                    ? 'px-3 py-1.5 text-xs font-semibold rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs cursor-pointer whitespace-nowrap shrink-0'
+                    : 'px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap shrink-0'
+                "
+              >
+                Typ detekcji
+              </button>
+            </div>
+
+            <span class="text-xs font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
+              Okno: {{ riskSummary.windowLabel }}
+            </span>
+          </div>
         </div>
 
         <!-- Top 4 KPI Summary Strip -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
-            <div class="text-xs text-slate-500 font-medium">Łączna liczba incydentów (7 dni)</div>
+          <div class="border border-slate-200 dark:border-slate-800 rounded-lg p-4 bg-slate-50/60 dark:bg-slate-950/60">
+            <div class="text-xs text-slate-500 dark:text-slate-400 font-medium">Łączna liczba incydentów (7 dni)</div>
             <div class="mt-1.5 flex items-baseline gap-2">
-              <span class="text-2xl font-bold font-mono tabular-nums text-slate-900">{{ summary.totalCount }}</span>
-              <span class="text-xs font-mono text-slate-500">zdarzeń</span>
+              <span class="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">{{ summary.totalCount }}</span>
+              <span class="text-xs font-mono text-slate-500 dark:text-slate-400">zdarzeń</span>
             </div>
-            <p class="mt-1 text-xs font-mono text-slate-600 tabular-nums">
+            <p class="mt-1 text-xs font-mono text-slate-600 dark:text-slate-400 tabular-nums">
               Aktywne: {{ summary.unresolvedCount }} · Rozwiązane: {{ summary.resolvedCount }}
             </p>
           </div>
 
-          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
-            <div class="text-xs text-slate-500 font-medium">Relacja Spoofing vs. Awaria Czujnika</div>
+          <div class="border border-slate-200 dark:border-slate-800 rounded-lg p-4 bg-slate-50/60 dark:bg-slate-950/60">
+            <div class="text-xs text-slate-500 dark:text-slate-400 font-medium">Relacja Spoofing vs. Awaria Czujnika</div>
             <div class="mt-1.5 flex items-baseline gap-2">
-              <span class="text-2xl font-bold font-mono tabular-nums text-slate-900">{{ summary.spoofingVsFaultLabel }}</span>
-              <span class="text-xs font-mono text-slate-500">Poziom 2</span>
+              <span class="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">{{ summary.spoofingVsFaultLabel }}</span>
+              <span class="text-xs font-mono text-slate-500 dark:text-slate-400">Poziom 2</span>
             </div>
-            <p class="mt-1 text-xs font-mono text-slate-600 tabular-nums">
+            <p class="mt-1 text-xs font-mono text-slate-600 dark:text-slate-400 tabular-nums">
               ✖ {{ summary.spoofingCount }} spoofing · ▲ {{ summary.sensorFaultCount }} awarie sensora
             </p>
           </div>
 
-          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
-            <div class="text-xs text-slate-500 font-medium">Anomalie Przestrzenne (Poziom 1)</div>
+          <div class="border border-slate-200 dark:border-slate-800 rounded-lg p-4 bg-slate-50/60 dark:bg-slate-950/60">
+            <div class="text-xs text-slate-500 dark:text-slate-400 font-medium">Dominująca kategoria ryzyka</div>
             <div class="mt-1.5 flex items-baseline gap-2">
-              <span class="text-2xl font-bold font-mono tabular-nums text-slate-900">{{ summary.physicalCount }}</span>
-              <span class="text-xs font-mono text-slate-500">epizodów</span>
+              <span class="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                {{ riskSummary.dominantCategory ?? 'Brak' }}
+              </span>
+              <span class="text-xs font-mono text-slate-500 dark:text-slate-400">Recharts</span>
             </div>
-            <p class="mt-1 text-xs font-mono text-slate-600 tabular-nums">
-              Gradient względem tła nadmorskiego w Ustce
+            <p class="mt-1 text-xs font-mono text-slate-600 dark:text-slate-400 tabular-nums">
+              Urządzenie / Podpis / Sieć
             </p>
           </div>
 
-          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
-            <div class="text-xs text-slate-500 font-medium">Średni Wskaźnik Anomalii (Score)</div>
+          <div class="border border-slate-200 dark:border-slate-800 rounded-lg p-4 bg-slate-50/60 dark:bg-slate-950/60">
+            <div class="text-xs text-slate-500 dark:text-slate-400 font-medium">Średni Wskaźnik Anomalii (Score)</div>
             <div class="mt-1.5 flex items-baseline gap-2">
-              <span class="text-2xl font-bold font-mono tabular-nums text-slate-900">{{ summary.meanScore.toFixed(3) }}</span>
-              <span class="text-xs font-mono text-slate-500">w skali [0–1]</span>
+              <span class="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">{{ summary.meanScore.toFixed(3) }}</span>
+              <span class="text-xs font-mono text-slate-500 dark:text-slate-400">w skali [0–1]</span>
             </div>
-            <p class="mt-1 text-xs font-mono text-slate-600 tabular-nums">
+            <p class="mt-1 text-xs font-mono text-slate-600 dark:text-slate-400 tabular-nums">
               Próg alarmowy Poziomu 2: score ≥ 0.800
             </p>
           </div>
@@ -167,129 +221,227 @@ import {
         <!-- Split Grid: Left (Recharts PieChart Mount + Interactive Legend) / Right (Statistical Category Breakdown Table) -->
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center pt-2">
           <!-- Left 5 Columns: Recharts PieChart Container -->
-          <div class="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center justify-center gap-5 p-4 bg-slate-50/60 border border-slate-200 rounded-lg">
+          <div class="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center justify-center gap-5 p-4 bg-slate-50/60 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-lg">
             <div class="relative shrink-0 flex items-center justify-center min-w-[230px] min-h-[220px]">
               <div
                 #rechartsPieHost
                 data-testid="recharts-anomaly-pie"
-                aria-label="Wykres kołowy Recharts przedstawiający rozkład typów anomalii w ostatnim tygodniu"
+                aria-label="Wykres kołowy Recharts przedstawiający podział wykrytych anomalii według kategorii ryzyka"
                 class="flex items-center justify-center"
               ></div>
               <!-- Center KPI overlay inside the Recharts donut/pie hub -->
               <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                <span class="text-base font-bold font-mono tabular-nums text-slate-900 leading-none">
+                <span class="text-base font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 leading-none">
                   {{ summary.totalCount }}
                 </span>
-                <span class="text-[10px] font-mono text-slate-500 mt-0.5">7 DNI</span>
+                <span class="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
+                  {{ pieGroupingMode() === 'risk' ? 'RYZYKO' : '7 DNI' }}
+                </span>
               </div>
             </div>
 
             <!-- Interactive Legend next to Recharts PieChart -->
-            <div class="space-y-2.5 text-xs w-full">
-              <div class="font-semibold text-slate-800">Rozkład typów (Recharts):</div>
-              @for (slice of summary.slices; track slice.type) {
-                <button
-                  type="button"
-                  (click)="toggleTypeFilter(slice.type)"
-                  [class]="
-                    typeFilter() === slice.type
-                      ? 'w-full flex items-center justify-between gap-2 p-2 rounded-md bg-white border border-slate-300 shadow-2xs text-left cursor-pointer'
-                      : 'w-full flex items-center justify-between gap-2 p-2 rounded-md hover:bg-white/80 border border-transparent text-left cursor-pointer'
-                  "
-                >
-                  <span class="flex items-center gap-2 font-medium text-slate-800">
-                    <span
-                      class="w-3 h-3 rounded-xs shrink-0"
-                      [style.backgroundColor]="slice.colorHex"
-                    ></span>
-                    <span>{{ slice.glyph }} {{ slice.shortLabel }}</span>
-                  </span>
-                  <span class="font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
-                    {{ slice.count }} ({{ slice.percentage.toFixed(1) }}%)
-                  </span>
-                </button>
-              }
-              @if (typeFilter() !== 'ALL') {
-                <button
-                  type="button"
-                  (click)="setTypeFilter('ALL')"
-                  class="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:text-sky-900 pt-1 cursor-pointer"
-                >
-                  <mat-icon class="!text-sm !w-4 !h-4">filter_alt_off</mat-icon>
-                  <span>Pokaż wszystkie kategorie</span>
-                </button>
+            <div class="space-y-2.5 text-xs w-full" data-testid="risk-category-legend">
+              <div class="font-semibold text-slate-800 dark:text-slate-200">
+                {{ pieGroupingMode() === 'risk' ? 'Kategorie ryzyka (Recharts):' : 'Rozkład typów (Recharts):' }}
+              </div>
+
+              @if (pieGroupingMode() === 'risk') {
+                @for (slice of riskSummary.slices; track slice.category) {
+                  <button
+                    type="button"
+                    [attr.data-testid]="'risk-legend-btn-' + slice.category"
+                    (click)="toggleRiskCategoryFilter(slice.category)"
+                    [class]="
+                      riskCategoryFilter() === slice.category
+                        ? 'w-full flex items-center justify-between gap-2 p-2 rounded-md bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 shadow-2xs text-left cursor-pointer'
+                        : 'w-full flex items-center justify-between gap-2 p-2 rounded-md hover:bg-white/80 dark:hover:bg-slate-900/70 border border-transparent text-left cursor-pointer'
+                    "
+                  >
+                    <span class="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
+                      <span
+                        class="w-3 h-3 rounded-xs shrink-0"
+                        [style.backgroundColor]="slice.colorHex"
+                      ></span>
+                      <span>{{ slice.glyph }} {{ slice.shortLabel }}</span>
+                    </span>
+                    <span class="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                      {{ slice.count }} ({{ slice.percentage.toFixed(1) }}%)
+                    </span>
+                  </button>
+                }
+                @if (riskCategoryFilter() !== 'ALL') {
+                  <button
+                    type="button"
+                    data-testid="risk-clear-filter-btn"
+                    (click)="setRiskCategoryFilter('ALL')"
+                    class="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 dark:text-sky-400 hover:text-sky-900 dark:hover:text-sky-300 pt-1 cursor-pointer"
+                  >
+                    <mat-icon class="!text-sm !w-4 !h-4">filter_alt_off</mat-icon>
+                    <span>Pokaż wszystkie kategorie ryzyka</span>
+                  </button>
+                }
+              } @else {
+                @for (slice of summary.slices; track slice.type) {
+                  <button
+                    type="button"
+                    (click)="toggleTypeFilter(slice.type)"
+                    [class]="
+                      typeFilter() === slice.type
+                        ? 'w-full flex items-center justify-between gap-2 p-2 rounded-md bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 shadow-2xs text-left cursor-pointer'
+                        : 'w-full flex items-center justify-between gap-2 p-2 rounded-md hover:bg-white/80 dark:hover:bg-slate-900/70 border border-transparent text-left cursor-pointer'
+                    "
+                  >
+                    <span class="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
+                      <span
+                        class="w-3 h-3 rounded-xs shrink-0"
+                        [style.backgroundColor]="slice.colorHex"
+                      ></span>
+                      <span>{{ slice.glyph }} {{ slice.shortLabel }}</span>
+                    </span>
+                    <span class="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                      {{ slice.count }} ({{ slice.percentage.toFixed(1) }}%)
+                    </span>
+                  </button>
+                }
+                @if (typeFilter() !== 'ALL') {
+                  <button
+                    type="button"
+                    (click)="setTypeFilter('ALL')"
+                    class="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 dark:text-sky-400 hover:text-sky-900 dark:hover:text-sky-300 pt-1 cursor-pointer"
+                  >
+                    <mat-icon class="!text-sm !w-4 !h-4">filter_alt_off</mat-icon>
+                    <span>Pokaż wszystkie typy</span>
+                  </button>
+                }
               }
             </div>
           </div>
 
-          <!-- Right 7 Columns: Statistical Breakdown Table by Anomaly Category -->
-          <div class="lg:col-span-7 border border-slate-200 rounded-lg overflow-hidden">
-            <table class="w-full text-left border-collapse">
-              <thead>
-                <tr class="border-b border-slate-200 bg-slate-50 text-[11px] font-mono text-slate-500">
-                  <th class="py-2.5 px-4 font-semibold">Kategoria Anomalii (7 dni)</th>
-                  <th class="py-2.5 px-3 font-semibold">Poziom</th>
-                  <th class="py-2.5 px-3 font-semibold text-right">Zdarzenia</th>
-                  <th class="py-2.5 px-3 font-semibold text-right">Udział [%]</th>
-                  <th class="py-2.5 px-3 font-semibold text-right">Śr. Score</th>
-                  <th class="py-2.5 px-4 font-semibold text-right">Nierozwiązane</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-200 text-xs">
-                @for (slice of summary.slices; track slice.type) {
-                  <tr
-                    (click)="toggleTypeFilter(slice.type)"
-                    [class]="
-                      typeFilter() === slice.type
-                        ? 'bg-sky-50/70 cursor-pointer transition-colors'
-                        : 'hover:bg-slate-50 cursor-pointer transition-colors'
-                    "
-                  >
-                    <td class="py-3 px-4">
-                      <div class="flex items-center gap-2 font-semibold text-slate-900">
-                        <span
-                          class="w-2.5 h-2.5 rounded-xs shrink-0"
-                          [style.backgroundColor]="slice.colorHex"
-                        ></span>
-                        <span>{{ slice.glyph }} {{ slice.label }}</span>
-                      </div>
-                    </td>
-                    <td class="py-3 px-3 font-mono text-slate-600 whitespace-nowrap">
-                      Poziom {{ slice.level }}
-                    </td>
-                    <td class="py-3 px-3 text-right font-mono tabular-nums font-bold text-slate-900">
-                      {{ slice.count }}
-                    </td>
-                    <td class="py-3 px-3 text-right font-mono tabular-nums text-slate-700">
-                      {{ slice.percentage.toFixed(1) }} %
-                    </td>
-                    <td class="py-3 px-3 text-right font-mono tabular-nums text-slate-700">
-                      {{ slice.avgScore.toFixed(3) }}
-                    </td>
-                    <td class="py-3 px-4 text-right font-mono tabular-nums">
-                      @if (slice.unresolvedCount > 0) {
-                        <span class="font-bold text-rose-700">{{ slice.unresolvedCount }} aktywne</span>
-                      } @else {
-                        <span class="text-emerald-700">0 (wszystkie zamknięte)</span>
-                      }
-                    </td>
+          <!-- Right 7 Columns: Statistical Breakdown Table by Risk Category or Anomaly Type -->
+          <div class="lg:col-span-7 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+            @if (pieGroupingMode() === 'risk') {
+              <table class="w-full text-left border-collapse" data-testid="risk-category-table">
+                <thead>
+                  <tr class="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    <th class="py-2.5 px-4 font-semibold">Kategoria Ryzyka</th>
+                    <th class="py-2.5 px-3 font-semibold text-right">Zdarzenia</th>
+                    <th class="py-2.5 px-3 font-semibold text-right">Udział [%]</th>
+                    <th class="py-2.5 px-3 font-semibold text-right">Śr. Score</th>
+                    <th class="py-2.5 px-4 font-semibold text-right">Nierozwiązane</th>
                   </tr>
-                }
-              </tbody>
-            </table>
+                </thead>
+                <tbody class="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+                  @for (slice of riskSummary.slices; track slice.category) {
+                    <tr
+                      [attr.data-testid]="'risk-table-row-' + slice.category"
+                      (click)="toggleRiskCategoryFilter(slice.category)"
+                      [class]="
+                        riskCategoryFilter() === slice.category
+                          ? 'bg-sky-50/70 dark:bg-sky-950/40 cursor-pointer transition-colors'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer transition-colors'
+                      "
+                    >
+                      <td class="py-3 px-4">
+                        <div class="flex items-center gap-2 font-semibold text-slate-900 dark:text-slate-100">
+                          <span
+                            class="w-2.5 h-2.5 rounded-xs shrink-0"
+                            [style.backgroundColor]="slice.colorHex"
+                          ></span>
+                          <span>{{ slice.glyph }} {{ slice.label }}</span>
+                        </div>
+                        <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 pl-4">
+                          {{ slice.description }}
+                        </div>
+                      </td>
+                      <td class="py-3 px-3 text-right font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
+                        {{ slice.count }}
+                      </td>
+                      <td class="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                        {{ slice.percentage.toFixed(1) }} %
+                      </td>
+                      <td class="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                        {{ slice.avgScore.toFixed(3) }}
+                      </td>
+                      <td class="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        @if (slice.unresolvedCount > 0) {
+                          <span class="font-bold text-rose-700 dark:text-rose-400">{{ slice.unresolvedCount }} aktywne</span>
+                        } @else {
+                          <span class="text-emerald-700 dark:text-emerald-400">0 (zamknięte)</span>
+                        }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            } @else {
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    <th class="py-2.5 px-4 font-semibold">Kategoria Anomalii (7 dni)</th>
+                    <th class="py-2.5 px-3 font-semibold">Poziom</th>
+                    <th class="py-2.5 px-3 font-semibold text-right">Zdarzenia</th>
+                    <th class="py-2.5 px-3 font-semibold text-right">Udział [%]</th>
+                    <th class="py-2.5 px-3 font-semibold text-right">Śr. Score</th>
+                    <th class="py-2.5 px-4 font-semibold text-right">Nierozwiązane</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+                  @for (slice of summary.slices; track slice.type) {
+                    <tr
+                      (click)="toggleTypeFilter(slice.type)"
+                      [class]="
+                        typeFilter() === slice.type
+                          ? 'bg-sky-50/70 dark:bg-sky-950/40 cursor-pointer transition-colors'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer transition-colors'
+                      "
+                    >
+                      <td class="py-3 px-4">
+                        <div class="flex items-center gap-2 font-semibold text-slate-900 dark:text-slate-100">
+                          <span
+                            class="w-2.5 h-2.5 rounded-xs shrink-0"
+                            [style.backgroundColor]="slice.colorHex"
+                          ></span>
+                          <span>{{ slice.glyph }} {{ slice.label }}</span>
+                        </div>
+                      </td>
+                      <td class="py-3 px-3 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                        Poziom {{ slice.level }}
+                      </td>
+                      <td class="py-3 px-3 text-right font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
+                        {{ slice.count }}
+                      </td>
+                      <td class="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                        {{ slice.percentage.toFixed(1) }} %
+                      </td>
+                      <td class="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                        {{ slice.avgScore.toFixed(3) }}
+                      </td>
+                      <td class="py-3 px-4 text-right font-mono tabular-nums">
+                        @if (slice.unresolvedCount > 0) {
+                          <span class="font-bold text-rose-700 dark:text-rose-400">{{ slice.unresolvedCount }} aktywne</span>
+                        } @else {
+                          <span class="text-emerald-700 dark:text-emerald-400">0 (wszystkie zamknięte)</span>
+                        }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            }
           </div>
         </div>
       </section>
 
       <!-- NEW: 30-Day Daily Anomaly Sums LineChart (Recharts) & Sensor Network Instability Periods -->
       @let timeline = monthlyTimeline();
-      <section class="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
-        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-slate-200">
+      <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-6 transition-colors duration-200">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
           <div>
-            <h2 class="text-base font-semibold text-slate-900">
+            <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">
               Dynamika Anomalii w Czasie — Wykres Liniowy Recharts (Ostatni Miesiąc · Dzienne Sumy)
             </h2>
-            <p class="text-xs text-slate-500 mt-0.5">
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Dzienne sumy wykrywanych anomalii z ostatnich 30 dni ({{ timeline.windowLabel }}) wyrenderowane za pomocą Recharts <code class="font-mono text-[11px]">LineChart</code>. Czerwona linia przerywana oznacza próg podwyższonej niestabilności sieci sensorów (≥ {{ timeline.instabilityThreshold }} zdarzenia / dobę).
             </p>
           </div>
@@ -298,7 +450,7 @@ import {
             <button
               type="button"
               (click)="toggleLineBreakdown()"
-              class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 cursor-pointer whitespace-nowrap"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 cursor-pointer whitespace-nowrap"
             >
               <mat-icon class="!text-sm !w-4 !h-4">show_chart</mat-icon>
               <span>
@@ -310,70 +462,70 @@ import {
 
         <!-- 3 KPI Cards for 30-Day Instability Analysis -->
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
-            <div class="text-xs text-slate-500 font-medium">Suma anomalii w ostatnim miesiącu (30 dni)</div>
+          <div class="border border-slate-200 dark:border-slate-800 rounded-lg p-4 bg-slate-50/60 dark:bg-slate-950/60">
+            <div class="text-xs text-slate-500 dark:text-slate-400 font-medium">Suma anomalii w ostatnim miesiącu (30 dni)</div>
             <div class="mt-1.5 flex items-baseline gap-2">
-              <span class="text-2xl font-bold font-mono tabular-nums text-slate-900">
+              <span class="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                 {{ timeline.totalMonthAnomalies }}
               </span>
-              <span class="text-xs font-mono text-slate-500">incydentów łącznie</span>
+              <span class="text-xs font-mono text-slate-500 dark:text-slate-400">incydentów łącznie</span>
             </div>
-            <p class="mt-1 text-xs font-mono text-slate-600 tabular-nums">
+            <p class="mt-1 text-xs font-mono text-slate-600 dark:text-slate-400 tabular-nums">
               Średnia dobowa: {{ timeline.averageDaily.toFixed(2) }} zdarzenia / dzień
             </p>
           </div>
 
-          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
-            <div class="text-xs text-slate-500 font-medium">Szczyt niestabilności sieci sensorów</div>
+          <div class="border border-slate-200 dark:border-slate-800 rounded-lg p-4 bg-slate-50/60 dark:bg-slate-950/60">
+            <div class="text-xs text-slate-500 dark:text-slate-400 font-medium">Szczyt niestabilności sieci sensorów</div>
             <div class="mt-1.5 flex items-baseline gap-2">
-              <span class="text-2xl font-bold font-mono tabular-nums text-rose-700">
+              <span class="text-2xl font-bold font-mono tabular-nums text-rose-700 dark:text-rose-400">
                 {{ timeline.peakDay.shortDate }} ({{ timeline.peakDay.total }} zb.)
               </span>
-              <span class="text-xs font-mono text-slate-500">maksimum dobowe</span>
+              <span class="text-xs font-mono text-slate-500 dark:text-slate-400">maksimum dobowe</span>
             </div>
-            <p class="mt-1 text-xs text-slate-600 truncate" [title]="timeline.peakDay.note">
+            <p class="mt-1 text-xs text-slate-600 dark:text-slate-400 truncate" [title]="timeline.peakDay.note">
               {{ timeline.peakDay.note }}
             </p>
           </div>
 
-          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
-            <div class="text-xs text-slate-500 font-medium">Dni podwyższonej niestabilności (≥ {{ timeline.instabilityThreshold }}/dobę)</div>
+          <div class="border border-slate-200 dark:border-slate-800 rounded-lg p-4 bg-slate-50/60 dark:bg-slate-950/60">
+            <div class="text-xs text-slate-500 dark:text-slate-400 font-medium">Dni podwyższonej niestabilności (≥ {{ timeline.instabilityThreshold }}/dobę)</div>
             <div class="mt-1.5 flex items-baseline gap-2">
-              <span class="text-2xl font-bold font-mono tabular-nums text-amber-700">
+              <span class="text-2xl font-bold font-mono tabular-nums text-amber-700 dark:text-amber-400">
                 {{ timeline.instabilityDaysCount }} dni
               </span>
-              <span class="text-xs font-mono text-slate-500">z 30 analizowanych dób</span>
+              <span class="text-xs font-mono text-slate-500 dark:text-slate-400">z 30 analizowanych dób</span>
             </div>
-            <p class="mt-1 text-xs font-mono text-slate-600">
+            <p class="mt-1 text-xs font-mono text-slate-600 dark:text-slate-400">
               3 wyraźne okna niestabilności (19–21.10, 29–30.10, 12.11)
             </p>
           </div>
         </div>
 
         <!-- Recharts LineChart Host + Legend -->
-        <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/40 space-y-3">
+        <div class="border border-slate-200 dark:border-slate-800 rounded-lg p-4 bg-slate-50/40 dark:bg-slate-950/50 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div class="flex flex-wrap items-center gap-4 font-mono">
-              <span class="inline-flex items-center gap-1.5 font-semibold text-slate-900">
-                <span class="w-3 h-0.5 bg-slate-900 inline-block"></span>
+              <span class="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+                <span class="w-3 h-0.5 bg-slate-900 dark:bg-slate-100 inline-block"></span>
                 <span>Suma dzienna (Total)</span>
               </span>
               @if (showLineBreakdown()) {
-                <span class="inline-flex items-center gap-1.5 text-rose-700">
+                <span class="inline-flex items-center gap-1.5 text-rose-700 dark:text-rose-400">
                   <span class="w-3 h-0.5 bg-rose-600 inline-block"></span>
                   <span>Spoofing (P2)</span>
                 </span>
-                <span class="inline-flex items-center gap-1.5 text-amber-700">
+                <span class="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-400">
                   <span class="w-3 h-0.5 bg-amber-600 inline-block"></span>
                   <span>Awaria czujnika (P2)</span>
                 </span>
-                <span class="inline-flex items-center gap-1.5 text-sky-700">
+                <span class="inline-flex items-center gap-1.5 text-sky-700 dark:text-sky-400">
                   <span class="w-3 h-0.5 bg-sky-600 inline-block"></span>
                   <span>Przestrzenna (P1)</span>
                 </span>
               }
             </div>
-            <span class="text-[11px] font-mono text-rose-700">
+            <span class="text-[11px] font-mono text-rose-700 dark:text-rose-400">
               --- Próg niestabilności sieci: ≥ {{ timeline.instabilityThreshold }} anomalie / dzień
             </span>
           </div>
@@ -390,26 +542,26 @@ import {
 
         <!-- Identified Periods of Increased Sensor Network Instability -->
         <div class="space-y-3">
-          <h3 class="text-xs font-mono uppercase tracking-wider text-slate-500 font-semibold">
+          <h3 class="text-xs font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">
             Zidentyfikowane Okresy Zwiększonej Niestabilności Sieci Sensorów (Ostatnie 30 Dni)
           </h3>
           <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
             @for (win of timeline.instabilityWindows; track win.id) {
-              <div class="border border-slate-200 rounded-lg p-4 bg-white space-y-2">
+              <div class="border border-slate-200 dark:border-slate-800 rounded-lg p-4 bg-white dark:bg-slate-950/60 space-y-2">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-xs font-mono font-bold text-slate-900">{{ win.periodLabel }}</span>
-                  <span class="text-xs font-mono font-semibold text-rose-700 tabular-nums">
+                  <span class="text-xs font-mono font-bold text-slate-900 dark:text-slate-100">{{ win.periodLabel }}</span>
+                  <span class="text-xs font-mono font-semibold text-rose-700 dark:text-rose-400 tabular-nums">
                     Szczyt: {{ win.peakDailyCount }}/dobę (łącznie {{ win.totalEvents }})
                   </span>
                 </div>
-                <div class="text-xs font-semibold text-slate-800">
+                <div class="text-xs font-semibold text-slate-800 dark:text-slate-200">
                   {{ win.dominantLabel }}
                 </div>
-                <p class="text-xs text-slate-600 leading-relaxed">
+                <p class="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                   {{ win.rootCause }}
                 </p>
-                <div class="pt-1.5 border-t border-slate-100 text-[11px] font-mono text-slate-500">
-                  Dotknięte stacje: <strong class="text-slate-700">{{ win.affectedStations }}</strong>
+                <div class="pt-1.5 border-t border-slate-100 dark:border-slate-800 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                  Dotknięte stacje: <strong class="text-slate-700 dark:text-slate-200">{{ win.affectedStations }}</strong>
                 </div>
               </div>
             }
@@ -419,19 +571,19 @@ import {
 
       <!-- Station Correlation Scatter Plot (Recharts) for Visual Spoofing Detection -->
       @let scatter = scatterAnalysis();
-      <section class="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
-        <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 pb-4 border-b border-slate-200">
+      <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-6 transition-colors duration-200">
+        <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
           <div>
-            <h2 class="text-base font-semibold text-slate-900">
+            <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">
               Korelacja Odczytów Między Stacjami — Wykres Rozrzutu Recharts (Detekcja Spoofingu)
             </h2>
-            <p class="text-xs text-slate-500 mt-0.5">
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Zestawienie par odczytów PM2.5 względem stacji odniesienia (oś X) oraz stacji docelowych (oś Y). Punkty znacznie oddalone od linii regresji z odrzuconym podpisem Ed25519 jednoznacznie ujawniają próby spoofingu lub uszkodzenia sensora.
             </p>
           </div>
 
           <div
-            class="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg shrink-0"
+            class="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg shrink-0"
             role="group"
             aria-label="Wybór pary stacji do wykresu rozrzutu"
           >
@@ -441,8 +593,8 @@ import {
                 (click)="setScatterPair(opt.id)"
                 [class]="
                   scatterPairId() === opt.id
-                    ? 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-white text-slate-900 shadow-xs cursor-pointer whitespace-nowrap'
-                    : 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 cursor-pointer whitespace-nowrap'
+                    ? 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs cursor-pointer whitespace-nowrap'
+                    : 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap'
                 "
               >
                 <mat-icon class="!text-sm !w-4 !h-4">scatter_plot</mat-icon>
@@ -454,68 +606,68 @@ import {
 
         <!-- 3 KPI Cards for Scatter Correlation -->
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
-            <div class="text-xs text-slate-500 font-medium">Korelacja par (Pearson r · z outlierami)</div>
+          <div class="border border-slate-200 dark:border-slate-800 rounded-lg p-4 bg-slate-50/60 dark:bg-slate-950/60">
+            <div class="text-xs text-slate-500 dark:text-slate-400 font-medium">Korelacja par (Pearson r · z outlierami)</div>
             <div class="mt-1.5 flex items-baseline gap-2">
-              <span class="text-2xl font-bold font-mono tabular-nums text-slate-900">
+              <span class="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                 {{ scatter.pearsonR.toFixed(3) }}
               </span>
-              <span class="text-xs font-mono text-slate-500">współczynnik r</span>
+              <span class="text-xs font-mono text-slate-500 dark:text-slate-400">współczynnik r</span>
             </div>
-            <p class="mt-1 text-xs font-mono text-slate-600 tabular-nums">
+            <p class="mt-1 text-xs font-mono text-slate-600 dark:text-slate-400 tabular-nums">
               Model bazowy: y = {{ scatter.slope.toFixed(2) }}x + {{ scatter.intercept.toFixed(1) }} µg/m³
             </p>
           </div>
 
-          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
-            <div class="text-xs text-slate-500 font-medium">Wykryte outliery Spoofing (Poziom 2)</div>
+          <div class="border border-slate-200 dark:border-slate-800 rounded-lg p-4 bg-slate-50/60 dark:bg-slate-950/60">
+            <div class="text-xs text-slate-500 dark:text-slate-400 font-medium">Wykryte outliery Spoofing (Poziom 2)</div>
             <div class="mt-1.5 flex items-baseline gap-2">
-              <span class="text-2xl font-bold font-mono tabular-nums text-rose-700">
+              <span class="text-2xl font-bold font-mono tabular-nums text-rose-700 dark:text-rose-400">
                 {{ scatter.spoofingPoints.length }}
               </span>
-              <span class="text-xs font-mono text-slate-500">punkty poza korelacją</span>
+              <span class="text-xs font-mono text-slate-500 dark:text-slate-400">punkty poza korelacją</span>
             </div>
-            <p class="mt-1 text-xs font-mono text-slate-600">
+            <p class="mt-1 text-xs font-mono text-slate-600 dark:text-slate-400">
               Pakiety odrzucone przez weryfikację Ed25519 / replay
             </p>
           </div>
 
-          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
-            <div class="text-xs text-slate-500 font-medium">Maks. odchylenie od modelu (ΔPM2.5)</div>
+          <div class="border border-slate-200 dark:border-slate-800 rounded-lg p-4 bg-slate-50/60 dark:bg-slate-950/60">
+            <div class="text-xs text-slate-500 dark:text-slate-400 font-medium">Maks. odchylenie od modelu (ΔPM2.5)</div>
             <div class="mt-1.5 flex items-baseline gap-2">
-              <span class="text-2xl font-bold font-mono tabular-nums text-amber-700">
+              <span class="text-2xl font-bold font-mono tabular-nums text-amber-700 dark:text-amber-400">
                 {{ scatter.maxResidualPm25.toFixed(1) }} µg/m³
               </span>
-              <span class="text-xs font-mono text-slate-500">residuum</span>
+              <span class="text-xs font-mono text-slate-500 dark:text-slate-400">residuum</span>
             </div>
-            <p class="mt-1 text-xs font-mono text-slate-600 tabular-nums">
+            <p class="mt-1 text-xs font-mono text-slate-600 dark:text-slate-400 tabular-nums">
               Przeanalizowano {{ scatter.points.length }} par obserwacji
             </p>
           </div>
         </div>
 
         <!-- Recharts ScatterChart Host + Legend -->
-        <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/40 space-y-3">
+        <div class="border border-slate-200 dark:border-slate-800 rounded-lg p-4 bg-slate-50/40 dark:bg-slate-950/50 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-3 text-xs">
             <div class="flex flex-wrap items-center gap-4 font-mono">
-              <span class="inline-flex items-center gap-1.5 text-emerald-700 font-medium">
+              <span class="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-medium">
                 <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></span>
                 <span>Normalne ({{ scatter.normalPoints.length }})</span>
               </span>
-              <span class="inline-flex items-center gap-1.5 text-sky-700 font-medium">
+              <span class="inline-flex items-center gap-1.5 text-sky-700 dark:text-sky-400 font-medium">
                 <span class="w-2.5 h-2.5 rounded-full bg-sky-600 inline-block"></span>
                 <span>Przestrzenne P1 ({{ scatter.physicalPoints.length }})</span>
               </span>
-              <span class="inline-flex items-center gap-1.5 text-amber-700 font-medium">
+              <span class="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-400 font-medium">
                 <span class="w-2.5 h-2.5 rounded-full bg-amber-600 inline-block"></span>
                 <span>Awaria czujnika P2 ({{ scatter.sensorFaultPoints.length }})</span>
               </span>
-              <span class="inline-flex items-center gap-1.5 text-rose-700 font-semibold">
+              <span class="inline-flex items-center gap-1.5 text-rose-700 dark:text-rose-400 font-semibold">
                 <span class="w-2.5 h-2.5 rounded-full bg-rose-600 inline-block"></span>
                 <span>Spoofing / MITM P2 ({{ scatter.spoofingPoints.length }})</span>
               </span>
             </div>
-            <span class="text-[11px] font-mono text-slate-600">
+            <span class="text-[11px] font-mono text-slate-600 dark:text-slate-400">
               --- Linia korelacji oczekiwanej (stacje zweryfikowane)
             </span>
           </div>
@@ -529,7 +681,7 @@ import {
             ></div>
           </div>
 
-          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pt-2 border-t border-slate-200/80 text-[11px] font-mono text-slate-500">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-800 text-[11px] font-mono text-slate-500 dark:text-slate-400">
             <span>Oś X: {{ scatter.xLabel }}</span>
             <span>Oś Y: {{ scatter.yLabel }}</span>
           </div>
@@ -539,34 +691,34 @@ import {
         @let outlierPoints = scatterOutliers();
         @if (outlierPoints.length > 0) {
           <div class="space-y-2.5">
-            <h3 class="text-xs font-mono uppercase tracking-wider text-slate-500 font-semibold">
+            <h3 class="text-xs font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">
               Outliery Korelacji Przestrzennej dla Wybranej Pary ({{ outlierPoints.length }})
             </h3>
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
               @for (pt of outlierPoints; track pt.id) {
-                <div class="border border-slate-200 rounded-lg p-3.5 bg-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div class="border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 bg-white dark:bg-slate-950/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div class="space-y-1">
                     <div class="flex flex-wrap items-center gap-2 text-xs font-mono">
                       <span
                         class="w-2.5 h-2.5 rounded-full shrink-0"
                         [style.backgroundColor]="pt.colorHex"
                       ></span>
-                      <span class="font-bold text-slate-900">{{ pt.stationCode }}</span>
-                      <span class="text-slate-400">vs.</span>
-                      <span class="text-slate-600">{{ pt.referenceCode }}</span>
+                      <span class="font-bold text-slate-900 dark:text-slate-100">{{ pt.stationCode }}</span>
+                      <span class="text-slate-400 dark:text-slate-500">vs.</span>
+                      <span class="text-slate-600 dark:text-slate-400">{{ pt.referenceCode }}</span>
                       @if (!pt.signatureOk) {
-                        <span class="text-rose-700 font-semibold">· Ed25519 ODRZUCONY</span>
+                        <span class="text-rose-700 dark:text-rose-400 font-semibold">· Ed25519 ODRZUCONY</span>
                       }
                     </div>
-                    <p class="text-xs font-mono text-slate-600 tabular-nums">
-                      X={{ pt.xPm25.toFixed(1) }} µg/m³ → Y=<strong>{{ pt.yPm25.toFixed(1) }} µg/m³</strong>
+                    <p class="text-xs font-mono text-slate-600 dark:text-slate-400 tabular-nums">
+                      X={{ pt.xPm25.toFixed(1) }} µg/m³ → Y=<strong class="text-slate-900 dark:text-slate-100">{{ pt.yPm25.toFixed(1) }} µg/m³</strong>
                       (model: {{ pt.expectedYPm25.toFixed(1) }}, Δ={{ pt.residualPm25.toFixed(1) }} µg/m³)
                     </p>
                   </div>
                   <button
                     type="button"
                     (click)="filterByScatterStation(pt.stationCode)"
-                    class="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold border border-slate-200 rounded-md bg-slate-50 hover:bg-slate-100 text-slate-800 cursor-pointer whitespace-nowrap shrink-0"
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold border border-slate-200 dark:border-slate-700 rounded-md bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <mat-icon class="!text-sm !w-4 !h-4">search</mat-icon>
                     <span>Filtruj w rejestrze</span>
@@ -579,23 +731,23 @@ import {
       </section>
 
       <!-- Level 1: Spatial Correlation Matrix Table (spatial_correlations) -->
-      <section class="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div class="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden transition-colors duration-200">
+        <div class="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
-            <h2 class="text-base font-semibold text-slate-900">
+            <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">
               Poziom 1 — Macierz Korelacji Przestrzennych (Tabela <code class="font-mono text-xs">spatial_correlations</code>)
             </h2>
-            <p class="text-xs text-slate-500 mt-0.5">
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Porównanie szeregów czasowych stacji zurbanizowanych z tłem nadmorskim w Ustce oraz stacjami referencyjnymi GIOŚ/Airly.
             </p>
           </div>
-          <span class="text-xs font-mono text-slate-500">Okno: 24h · Metryka: Pearson r</span>
+          <span class="text-xs font-mono text-slate-500 dark:text-slate-400">Okno: 24h · Metryka: Pearson r</span>
         </div>
 
         <div class="overflow-x-auto">
           <table class="w-full text-left border-collapse">
             <thead>
-              <tr class="border-b border-slate-200 bg-slate-50 text-[11px] font-mono text-slate-500">
+              <tr class="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-[11px] font-mono text-slate-500 dark:text-slate-400">
                 <th class="py-2.5 px-4 font-semibold">Stacja Bazowa (A)</th>
                 <th class="py-2.5 px-4 font-semibold">Stacja Porównywana (B)</th>
                 <th class="py-2.5 px-3 font-semibold">Parametr</th>
@@ -605,34 +757,34 @@ import {
                 <th class="py-2.5 px-4 font-semibold">Ocena Poziomu 1</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-slate-200 text-xs">
+            <tbody class="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
               @for (corr of store.spatialCorrelations(); track corr.corrId) {
-                <tr class="hover:bg-slate-50">
+                <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                   <td class="py-3 px-4">
-                    <span class="font-mono font-semibold text-slate-900">{{ corr.stationCodeA }}</span>
-                    <span class="text-slate-500"> · {{ corr.stationNameA }}</span>
+                    <span class="font-mono font-semibold text-slate-900 dark:text-slate-100">{{ corr.stationCodeA }}</span>
+                    <span class="text-slate-500 dark:text-slate-400"> · {{ corr.stationNameA }}</span>
                   </td>
                   <td class="py-3 px-4">
-                    <span class="font-mono font-semibold text-slate-900">{{ corr.stationCodeB }}</span>
-                    <span class="text-slate-500"> · {{ corr.stationNameB }}</span>
+                    <span class="font-mono font-semibold text-slate-900 dark:text-slate-100">{{ corr.stationCodeB }}</span>
+                    <span class="text-slate-500 dark:text-slate-400"> · {{ corr.stationNameB }}</span>
                   </td>
-                  <td class="py-3 px-3 font-mono text-slate-700">{{ corr.pollutant }}</td>
-                  <td class="py-3 px-3 text-right font-mono tabular-nums text-slate-700">
+                  <td class="py-3 px-3 font-mono text-slate-700 dark:text-slate-300">{{ corr.pollutant }}</td>
+                  <td class="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
                     {{ corr.distanceKm.toFixed(1) }}
                   </td>
-                  <td class="py-3 px-3 text-right font-mono tabular-nums text-slate-500">
+                  <td class="py-3 px-3 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
                     {{ corr.expectedCorrelationMin.toFixed(2) }}
                   </td>
-                  <td class="py-3 px-3 text-right font-mono tabular-nums font-bold text-slate-900">
+                  <td class="py-3 px-3 text-right font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
                     {{ corr.correlationScore.toFixed(3) }}
                   </td>
                   <td class="py-3 px-4 font-mono">
                     @if (corr.status === 'nominal') {
-                      <span class="text-emerald-700 font-medium">● Wysoka zbieżność</span>
+                      <span class="text-emerald-700 dark:text-emerald-400 font-medium">● Wysoka zbieżność</span>
                     } @else if (corr.status === 'divergence') {
-                      <span class="text-amber-700 font-medium">▲ Gradient aglomeracyjny</span>
+                      <span class="text-amber-700 dark:text-amber-400 font-medium">▲ Gradient aglomeracyjny</span>
                     } @else {
-                      <span class="text-rose-700 font-semibold">✖ Brak korelacji (Dryft)</span>
+                      <span class="text-rose-700 dark:text-rose-400 font-semibold">✖ Brak korelacji (Dryft)</span>
                     }
                   </td>
                 </tr>
@@ -643,20 +795,28 @@ import {
       </section>
 
       <!-- Level 1 & Level 2 Detected Anomalies Register (anomalies table) -->
-      <section class="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-slate-200">
+      <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4 transition-colors duration-200">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
           <div>
             <div class="flex flex-wrap items-center gap-2">
-              <h2 class="text-base font-semibold text-slate-900">
+              <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">
                 Rejestr Wykrytych Anomalii i Incydentów (Tabela <code class="font-mono text-xs">anomalies</code>)
               </h2>
+              @if (riskCategoryFilter() !== 'ALL') {
+                <span
+                  data-testid="active-risk-category-filter"
+                  class="text-xs font-mono text-sky-700 dark:text-sky-400 font-semibold"
+                >
+                  · Kategoria ryzyka: {{ riskCategoryFilter() }}
+                </span>
+              }
               @if (typeFilter() !== 'ALL') {
-                <span class="text-xs font-mono text-sky-700">
+                <span class="text-xs font-mono text-sky-700 dark:text-sky-400">
                   · Filtr typu: {{ typeFilter() }}
                 </span>
               }
             </div>
-            <p class="text-xs font-mono text-slate-500 mt-0.5">
+            <p class="text-xs font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums" data-testid="anomalies-register-count">
               Wyświetlane: {{ filteredAnomalies().length }} z {{ store.anomalies().length }} · Nierozwiązane: {{ store.unresolvedAnomaliesCount() }}
             </p>
           </div>
@@ -673,14 +833,14 @@ import {
                 [value]="searchQuery()"
                 (input)="onSearchInput($event)"
                 placeholder="Szukaj po ID stacji (np. aq-gdansk-001) lub typie (spoofing, awaria)…"
-                class="w-full pl-3 pr-8 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-sky-600"
+                class="w-full pl-3 pr-8 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-sky-600 dark:focus:border-sky-500"
               />
               @if (searchQuery()) {
                 <button
                   type="button"
                   (click)="clearSearch()"
                   aria-label="Wyczyść wyszukiwanie anomalii"
-                  class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                 >
                   <mat-icon class="!text-sm !w-4 !h-4">close</mat-icon>
                 </button>
@@ -690,14 +850,14 @@ import {
         </div>
 
         @if (filteredAnomalies().length === 0) {
-          <div class="p-8 text-center border border-slate-200 rounded-lg bg-slate-50/40">
-            <p class="text-sm text-slate-600">
+          <div class="p-8 text-center border border-slate-200 dark:border-slate-800 rounded-lg bg-slate-50/40 dark:bg-slate-950/40">
+            <p class="text-sm text-slate-600 dark:text-slate-400">
               Brak anomalii pasujących do zapytania „{{ searchQuery() }}” oraz wybranych filtrów.
             </p>
             <button
               type="button"
               (click)="resetAllFilters()"
-              class="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 rounded-lg cursor-pointer"
+              class="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/60 rounded-lg cursor-pointer"
             >
               <mat-icon class="!text-sm !w-4 !h-4">restart_alt</mat-icon>
               <span>Wyczyść wszystkie filtry</span>
@@ -706,30 +866,32 @@ import {
         } @else {
           <div class="space-y-3">
             @for (anom of filteredAnomalies(); track anom.anomalyId) {
-            <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/50 space-y-2.5">
+            <div class="border border-slate-200 dark:border-slate-800 rounded-lg p-4 bg-slate-50/50 dark:bg-slate-950/50 space-y-2.5">
               <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-2 text-xs font-mono">
                   @if (anom.type === 'spoofing') {
-                    <span class="text-rose-700 font-bold">✖ POZIOM 2 · SPOOFING / INTEGRALNOŚĆ</span>
+                    <span class="text-rose-700 dark:text-rose-400 font-bold">✖ POZIOM 2 · SPOOFING / INTEGRALNOŚĆ</span>
                   } @else if (anom.type === 'sensor_fault') {
-                    <span class="text-amber-700 font-bold">▲ POZIOM 2 · USZKODZENIE / DRYFT SENSORA</span>
+                    <span class="text-amber-700 dark:text-amber-400 font-bold">▲ POZIOM 2 · USZKODZENIE / DRYFT SENSORA</span>
                   } @else {
-                    <span class="text-sky-700 font-bold">◆ POZIOM 1 · ANOMALIA PRZESTRZENNA</span>
+                    <span class="text-sky-700 dark:text-sky-400 font-bold">◆ POZIOM 1 · ANOMALIA PRZESTRZENNA</span>
                   }
-                  <span class="text-slate-400">·</span>
-                  <span class="font-semibold text-slate-900">{{ anom.stationCode }} ({{ anom.region }})</span>
-                  <span class="text-slate-400">·</span>
-                  <span class="text-slate-500">{{ anom.time }}</span>
+                  <span class="text-slate-400 dark:text-slate-500">·</span>
+                  <span class="text-slate-700 dark:text-slate-300 font-semibold">Ryzyko: {{ getRiskCategoryLabel(anom) }}</span>
+                  <span class="text-slate-400 dark:text-slate-500">·</span>
+                  <span class="font-semibold text-slate-900 dark:text-slate-100">{{ anom.stationCode }} ({{ anom.region }})</span>
+                  <span class="text-slate-400 dark:text-slate-500">·</span>
+                  <span class="text-slate-500 dark:text-slate-400">{{ anom.time }}</span>
                 </div>
 
                 <div class="flex items-center gap-3">
-                  <span class="text-xs font-mono tabular-nums text-slate-600">
-                    Score: <strong class="text-slate-900">{{ anom.score.toFixed(3) }}</strong>
+                  <span class="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                    Score: <strong class="text-slate-900 dark:text-slate-100">{{ anom.score.toFixed(3) }}</strong>
                   </span>
                   <button
                     type="button"
                     (click)="store.toggleAnomalyResolved(anom.anomalyId)"
-                    class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium border border-slate-200 rounded-md bg-white hover:bg-slate-100 text-slate-700 cursor-pointer"
+                    class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
                   >
                     <mat-icon class="!text-sm !w-4 !h-4">
                       {{ anom.isResolved ? 'replay' : 'check_circle' }}
@@ -739,21 +901,21 @@ import {
                 </div>
               </div>
 
-              <p class="text-xs text-slate-800 leading-relaxed">
+              <p class="text-xs text-slate-800 dark:text-slate-200 leading-relaxed">
                 {{ anom.description }}
               </p>
 
-              <div class="pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-600">
+              <div class="pt-2 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-600 dark:text-slate-400">
                 <span>
-                  Zmierzone PM2.5: <strong>{{ anom.details.measuredPm25.toFixed(1) }} µg/m³</strong>
+                  Zmierzone PM2.5: <strong class="text-slate-900 dark:text-slate-100">{{ anom.details.measuredPm25.toFixed(1) }} µg/m³</strong>
                   (oczekiwane: {{ anom.details.expectedRange[0].toFixed(1) }}–{{ anom.details.expectedRange[1].toFixed(1) }} µg/m³)
                 </span>
                 <span>
                   Podpis Ed25519:
                   @if (anom.details.signatureOk) {
-                    <strong class="text-emerald-700">POPRAWNY</strong>
+                    <strong class="text-emerald-700 dark:text-emerald-400">POPRAWNY</strong>
                   } @else {
-                    <strong class="text-rose-700">ODRZUCONY</strong>
+                    <strong class="text-rose-700 dark:text-rose-400">ODRZUCONY</strong>
                   }
                 </span>
                 <span>Reakcja: {{ anom.details.mitigationAction }}</span>
@@ -767,17 +929,17 @@ import {
       <!-- Generator / Master Prompt for Energy Sector (Go + Rust + UI/UX) -->
       <section
         data-testid="energy-master-prompt-card"
-        class="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+        class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4 transition-colors duration-200"
       >
-        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-200">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
           <div>
-            <p class="text-xs font-mono text-sky-700 font-semibold">
+            <p class="text-xs font-mono text-sky-700 dark:text-sky-400 font-semibold">
               Transfer Architektury Zero Trust → Sektor Energetyczny (Smart Grid / GPZ / OZE / SCADA)
             </p>
-            <h2 class="text-base font-bold text-slate-900 mt-0.5">
+            <h2 class="text-base font-bold text-slate-900 dark:text-slate-100 mt-0.5">
               Master Prompt dla Sektora Energetycznego — Nowy System i UI/UX w Go (Golang) oraz Rust
             </h2>
-            <p class="text-xs text-slate-500 mt-0.5">
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Kompletny prompt inżynierski do wygenerowania analogicznego systemu Zero Trust (Ed25519 + mTLS + WORM + Dwupoziomowa Detekcja Anomalii FDI / PMU / IEC 61850 + Kokpit Dyspozytorski UI/UX) w językach Rust i Go.
             </p>
           </div>
@@ -785,7 +947,7 @@ import {
             <button
               type="button"
               (click)="copyEnergyMasterPrompt()"
-              class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer whitespace-nowrap"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 dark:bg-sky-600 hover:bg-slate-800 dark:hover:bg-sky-500 rounded-lg cursor-pointer whitespace-nowrap"
             >
               <mat-icon class="!text-sm !w-4 !h-4">
                 {{ promptCopied() ? 'check' : 'content_copy' }}
@@ -795,7 +957,7 @@ import {
           </div>
         </div>
 
-        <pre class="p-4 bg-slate-900 text-slate-100 rounded-lg text-xs font-mono overflow-x-auto leading-relaxed max-h-[380px]">{{ energyMasterPrompt }}</pre>
+        <pre class="p-4 bg-slate-900 dark:bg-slate-950 border border-slate-800 text-slate-100 rounded-lg text-xs font-mono overflow-x-auto leading-relaxed max-h-[380px]">{{ energyMasterPrompt }}</pre>
       </section>
     </div>
   `,
@@ -817,6 +979,8 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
   private reactLineRoot: Root | null = null;
   private reactScatterRoot: Root | null = null;
 
+  readonly pieGroupingMode = signal<'risk' | 'type'>('risk');
+  readonly riskCategoryFilter = signal<'ALL' | AnomalyRiskCategory>('ALL');
   readonly levelFilter = signal<'ALL' | 1 | 2>('ALL');
   readonly typeFilter = signal<'ALL' | AnomalyType>('ALL');
   readonly searchQuery = signal<string>('');
@@ -835,6 +999,10 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
 
   readonly weeklySummary = computed(() => {
     return computeAnomalyWeeklySummary(this.store.anomalies());
+  });
+
+  readonly riskCategorySummary = computed(() => {
+    return computeAnomalyRiskCategorySummary(this.store.anomalies());
   });
 
   readonly monthlyTimeline = computed(() => {
@@ -860,34 +1028,49 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
     return filterAnomalies(this.store.anomalies(), {
       level: this.levelFilter(),
       type: this.typeFilter(),
+      riskCategory: this.riskCategoryFilter(),
       searchQuery: this.searchQuery(),
     });
   });
 
   constructor() {
     effect(() => {
-      const slices = this.weeklySummary().slices;
+      const mode = this.pieGroupingMode();
+      const riskSlices = this.riskCategorySummary().slices;
+      const typeSlices = this.weeklySummary().slices;
+      const activeRisk = this.riskCategoryFilter();
       const activeType = this.typeFilter();
-      this.renderRechartsPie(slices, activeType);
+      const isDark = this.store.isDarkMode();
+      this.renderRechartsPie(mode, riskSlices, typeSlices, activeRisk, activeType, isDark);
     });
 
     effect(() => {
       const timeline = this.monthlyTimeline();
       const showBreakdown = this.showLineBreakdown();
-      this.renderRechartsLine(timeline.days, timeline.instabilityThreshold, showBreakdown);
+      const isDark = this.store.isDarkMode();
+      this.renderRechartsLine(timeline.days, timeline.instabilityThreshold, showBreakdown, isDark);
     });
 
     effect(() => {
       const scatter = this.scatterAnalysis();
-      this.renderRechartsScatter(scatter);
+      const isDark = this.store.isDarkMode();
+      this.renderRechartsScatter(scatter, isDark);
     });
   }
 
   ngAfterViewInit(): void {
     if (isPlatformBrowser(this.platformId)) {
+      const isDark = this.store.isDarkMode();
       if (this.rechartsPieHost?.nativeElement) {
         this.reactPieRoot = createRoot(this.rechartsPieHost.nativeElement);
-        this.renderRechartsPie(this.weeklySummary().slices, this.typeFilter());
+        this.renderRechartsPie(
+          this.pieGroupingMode(),
+          this.riskCategorySummary().slices,
+          this.weeklySummary().slices,
+          this.riskCategoryFilter(),
+          this.typeFilter(),
+          isDark
+        );
       }
       if (this.rechartsLineHost?.nativeElement) {
         this.reactLineRoot = createRoot(this.rechartsLineHost.nativeElement);
@@ -895,12 +1078,13 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
         this.renderRechartsLine(
           timeline.days,
           timeline.instabilityThreshold,
-          this.showLineBreakdown()
+          this.showLineBreakdown(),
+          isDark
         );
       }
       if (this.rechartsScatterHost?.nativeElement) {
         this.reactScatterRoot = createRoot(this.rechartsScatterHost.nativeElement);
-        this.renderRechartsScatter(this.scatterAnalysis());
+        this.renderRechartsScatter(this.scatterAnalysis(), isDark);
       }
     }
   }
@@ -921,30 +1105,50 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
   }
 
   private renderRechartsPie(
-    slices: AnomalyTypeStatSlice[],
-    activeType: 'ALL' | AnomalyType
+    mode: 'risk' | 'type',
+    riskSlices: AnomalyRiskCategorySlice[],
+    typeSlices: AnomalyTypeStatSlice[],
+    activeRisk: 'ALL' | AnomalyRiskCategory,
+    activeType: 'ALL' | AnomalyType,
+    isDark: boolean
   ): void {
     if (!this.reactPieRoot) return;
 
-    const chartData = slices.map((s) => ({
-      name: s.shortLabel,
-      fullName: s.label,
-      value: s.count,
-      percentage: s.percentage,
-      colorHex: s.colorHex,
-      type: s.type,
-    }));
+    const chartData =
+      mode === 'risk'
+        ? riskSlices.map((s) => ({
+            name: s.shortLabel,
+            fullName: s.label,
+            value: s.count,
+            percentage: s.percentage,
+            colorHex: s.colorHex,
+            riskCategory: s.category,
+            type: undefined as AnomalyType | undefined,
+          }))
+        : typeSlices.map((s) => ({
+            name: s.shortLabel,
+            fullName: s.label,
+            value: s.count,
+            percentage: s.percentage,
+            colorHex: s.colorHex,
+            riskCategory: undefined as AnomalyRiskCategory | undefined,
+            type: s.type,
+          }));
 
-    const cellElements = chartData.map((entry, idx) =>
-      React.createElement(Cell, {
+    const cellElements = chartData.map((entry, idx) => {
+      const isSelected =
+        mode === 'risk'
+          ? activeRisk === 'ALL' || activeRisk === entry.riskCategory
+          : activeType === 'ALL' || activeType === entry.type;
+      return React.createElement(Cell, {
         key: `cell-${idx}`,
         fill: entry.colorHex,
-        stroke: '#ffffff',
+        stroke: isDark ? '#0f172a' : '#ffffff',
         strokeWidth: 2.5,
-        fillOpacity: activeType === 'ALL' || activeType === entry.type ? 1 : 0.4,
+        fillOpacity: isSelected ? 1 : 0.4,
         style: { cursor: 'pointer', outline: 'none' },
-      })
-    );
+      });
+    });
 
     const pieElement = React.createElement(
       Pie as unknown as React.ComponentType<Record<string, unknown>>,
@@ -994,8 +1198,10 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
             `${Math.round(percent * 100)}%`
           );
         },
-        onClick: (data: { type?: AnomalyType }) => {
-          if (data?.type) {
+        onClick: (data: { riskCategory?: AnomalyRiskCategory; type?: AnomalyType }) => {
+          if (mode === 'risk' && data?.riskCategory) {
+            this.toggleRiskCategoryFilter(data.riskCategory);
+          } else if (mode === 'type' && data?.type) {
             this.toggleTypeFilter(data.type);
           }
         },
@@ -1029,13 +1235,20 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
   private renderRechartsLine(
     days: AnomalyDailyPoint[],
     instabilityThreshold: number,
-    showBreakdown: boolean
+    showBreakdown: boolean,
+    isDark: boolean
   ): void {
     if (!this.reactLineRoot) return;
 
+    const gridColor = isDark ? '#1e293b' : '#e2e8f0';
+    const axisColor = isDark ? '#334155' : '#cbd5e1';
+    const tickColor = isDark ? '#94a3b8' : '#64748b';
+    const totalStroke = isDark ? '#f8fafc' : '#0f172a';
+    const dotOutline = isDark ? '#0f172a' : '#ffffff';
+
     const gridElement = React.createElement(CartesianGrid, {
       strokeDasharray: '3 3',
-      stroke: '#e2e8f0',
+      stroke: gridColor,
       vertical: false,
     });
 
@@ -1043,9 +1256,9 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
       XAxis as unknown as React.ComponentType<Record<string, unknown>>,
       {
         dataKey: 'shortDate',
-        tick: { fontSize: 10, fontFamily: 'JetBrains Mono, monospace', fill: '#64748b' },
-        axisLine: { stroke: '#cbd5e1' },
-        tickLine: { stroke: '#cbd5e1' },
+        tick: { fontSize: 10, fontFamily: 'JetBrains Mono, monospace', fill: tickColor },
+        axisLine: { stroke: axisColor },
+        tickLine: { stroke: axisColor },
         interval: 1,
       }
     );
@@ -1055,9 +1268,9 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
       {
         allowDecimals: false,
         domain: [0, 'auto'],
-        tick: { fontSize: 11, fontFamily: 'JetBrains Mono, monospace', fill: '#64748b' },
-        axisLine: { stroke: '#cbd5e1' },
-        tickLine: { stroke: '#cbd5e1' },
+        tick: { fontSize: 11, fontFamily: 'JetBrains Mono, monospace', fill: tickColor },
+        axisLine: { stroke: axisColor },
+        tickLine: { stroke: axisColor },
         width: 32,
       }
     );
@@ -1066,7 +1279,7 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
       ReferenceLine as unknown as React.ComponentType<Record<string, unknown>>,
       {
         y: instabilityThreshold,
-        stroke: '#e11d48',
+        stroke: isDark ? '#fb7185' : '#e11d48',
         strokeDasharray: '4 4',
         strokeWidth: 1.5,
       }
@@ -1093,9 +1306,9 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
         type: 'monotone',
         dataKey: 'total',
         name: 'Suma dzienna',
-        stroke: '#0f172a',
+        stroke: totalStroke,
         strokeWidth: 2.5,
-        dot: { r: 3, fill: '#0f172a', strokeWidth: 1, stroke: '#ffffff' },
+        dot: { r: 3, fill: totalStroke, strokeWidth: 1, stroke: dotOutline },
         activeDot: { r: 5, fill: '#e11d48' },
         isAnimationActive: false,
       }
@@ -1119,7 +1332,7 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
             type: 'monotone',
             dataKey: 'spoofing',
             name: 'Spoofing (P2)',
-            stroke: '#e11d48',
+            stroke: isDark ? '#fb7185' : '#e11d48',
             strokeWidth: 1.75,
             dot: false,
             isAnimationActive: false,
@@ -1132,7 +1345,7 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
             type: 'monotone',
             dataKey: 'sensorFault',
             name: 'Awaria czujnika (P2)',
-            stroke: '#d97706',
+            stroke: isDark ? '#fbbf24' : '#d97706',
             strokeWidth: 1.75,
             dot: false,
             isAnimationActive: false,
@@ -1145,7 +1358,7 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
             type: 'monotone',
             dataKey: 'physical',
             name: 'Przestrzenna (P1)',
-            stroke: '#0284c7',
+            stroke: isDark ? '#38bdf8' : '#0284c7',
             strokeWidth: 1.5,
             dot: false,
             isAnimationActive: false,
@@ -1168,12 +1381,17 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
     this.reactLineRoot.render(lineChartElement);
   }
 
-  private renderRechartsScatter(analysis: StationScatterAnalysis): void {
+  private renderRechartsScatter(analysis: StationScatterAnalysis, isDark: boolean): void {
     if (!this.reactScatterRoot) return;
+
+    const gridColor = isDark ? '#1e293b' : '#e2e8f0';
+    const axisColor = isDark ? '#334155' : '#cbd5e1';
+    const tickColor = isDark ? '#94a3b8' : '#64748b';
+    const dotStroke = isDark ? '#0f172a' : '#ffffff';
 
     const gridElement = React.createElement(CartesianGrid, {
       strokeDasharray: '3 3',
-      stroke: '#e2e8f0',
+      stroke: gridColor,
     });
 
     const xAxisElement = React.createElement(
@@ -1184,9 +1402,9 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
         name: 'Referencja X',
         domain: [analysis.regressionSegment[0].x, analysis.xDomainMax],
         tickCount: 6,
-        tick: { fontSize: 11, fontFamily: 'JetBrains Mono, monospace', fill: '#64748b' },
-        axisLine: { stroke: '#cbd5e1' },
-        tickLine: { stroke: '#cbd5e1' },
+        tick: { fontSize: 11, fontFamily: 'JetBrains Mono, monospace', fill: tickColor },
+        axisLine: { stroke: axisColor },
+        tickLine: { stroke: axisColor },
       }
     );
 
@@ -1199,9 +1417,9 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
         domain: [0, analysis.yDomainMax],
         tickCount: 6,
         allowDecimals: false,
-        tick: { fontSize: 11, fontFamily: 'JetBrains Mono, monospace', fill: '#64748b' },
-        axisLine: { stroke: '#cbd5e1' },
-        tickLine: { stroke: '#cbd5e1' },
+        tick: { fontSize: 11, fontFamily: 'JetBrains Mono, monospace', fill: tickColor },
+        axisLine: { stroke: axisColor },
+        tickLine: { stroke: axisColor },
         width: 44,
       }
     );
@@ -1219,7 +1437,7 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
       ReferenceLine as unknown as React.ComponentType<Record<string, unknown>>,
       {
         segment: analysis.regressionSegment,
-        stroke: '#0f172a',
+        stroke: isDark ? '#cbd5e1' : '#0f172a',
         strokeDasharray: '5 4',
         strokeWidth: 1.5,
       }
@@ -1293,8 +1511,8 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
         name: 'Normalne (zgodne)',
         data: analysis.normalPoints,
         fill: '#10b981',
-        fillOpacity: 0.78,
-        stroke: '#ffffff',
+        fillOpacity: 0.82,
+        stroke: dotStroke,
         strokeWidth: 1,
         isAnimationActive: false,
         onClick: handleScatterClick,
@@ -1307,9 +1525,9 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
         key: 'scatter-physical',
         name: 'Przestrzenne (P1)',
         data: analysis.physicalPoints,
-        fill: '#0284c7',
-        fillOpacity: 0.9,
-        stroke: '#ffffff',
+        fill: isDark ? '#38bdf8' : '#0284c7',
+        fillOpacity: 0.92,
+        stroke: dotStroke,
         strokeWidth: 1.5,
         isAnimationActive: false,
         onClick: handleScatterClick,
@@ -1322,9 +1540,9 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
         key: 'scatter-fault',
         name: 'Awaria czujnika (P2)',
         data: analysis.sensorFaultPoints,
-        fill: '#d97706',
+        fill: isDark ? '#fbbf24' : '#d97706',
         fillOpacity: 0.95,
-        stroke: '#ffffff',
+        stroke: dotStroke,
         strokeWidth: 1.5,
         isAnimationActive: false,
         onClick: handleScatterClick,
@@ -1337,9 +1555,9 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
         key: 'scatter-spoofing',
         name: 'Spoofing / MITM (P2)',
         data: analysis.spoofingPoints,
-        fill: '#e11d48',
+        fill: isDark ? '#fb7185' : '#e11d48',
         fillOpacity: 1,
-        stroke: '#881337',
+        stroke: isDark ? '#fecdd3' : '#881337',
         strokeWidth: 2,
         isAnimationActive: false,
         onClick: handleScatterClick,
@@ -1375,7 +1593,21 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
   filterByScatterStation(stationCode: string): void {
     this.levelFilter.set('ALL');
     this.typeFilter.set('ALL');
+    this.riskCategoryFilter.set('ALL');
     this.searchQuery.set(stationCode);
+  }
+
+  setPieGroupingMode(mode: 'risk' | 'type'): void {
+    this.pieGroupingMode.set(mode);
+    if (mode === 'risk') {
+      this.typeFilter.set('ALL');
+    } else {
+      this.riskCategoryFilter.set('ALL');
+    }
+  }
+
+  getRiskCategoryLabel(anom: Pick<AnomalyRecord, 'type' | 'details'>): AnomalyRiskCategory {
+    return classifyAnomalyRiskCategory(anom);
   }
 
   toggleLineBreakdown(): void {
@@ -1387,11 +1619,17 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
       navigator.clipboard.writeText(this.energyMasterPrompt).catch(() => undefined);
     }
     this.promptCopied.set(true);
+    this.store.showToast(
+      'success',
+      'Skopiowano Master Prompt (Go + Rust)',
+      'Specyfikacja UX i architektury Zero Trust dla energetyki jest gotowa w schowku.'
+    );
   }
 
   setLevelFilter(level: 'ALL' | 1 | 2): void {
     this.levelFilter.set(level);
     this.typeFilter.set('ALL');
+    this.riskCategoryFilter.set('ALL');
   }
 
   setTypeFilter(type: 'ALL' | AnomalyType): void {
@@ -1403,7 +1641,22 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
       this.typeFilter.set('ALL');
     } else {
       this.levelFilter.set('ALL');
+      this.riskCategoryFilter.set('ALL');
       this.typeFilter.set(type);
+    }
+  }
+
+  setRiskCategoryFilter(category: 'ALL' | AnomalyRiskCategory): void {
+    this.riskCategoryFilter.set(category);
+  }
+
+  toggleRiskCategoryFilter(category: AnomalyRiskCategory): void {
+    if (this.riskCategoryFilter() === category) {
+      this.riskCategoryFilter.set('ALL');
+    } else {
+      this.levelFilter.set('ALL');
+      this.typeFilter.set('ALL');
+      this.riskCategoryFilter.set(category);
     }
   }
 
@@ -1419,6 +1672,7 @@ export class AnomaliesView implements AfterViewInit, OnDestroy {
   resetAllFilters(): void {
     this.levelFilter.set('ALL');
     this.typeFilter.set('ALL');
+    this.riskCategoryFilter.set('ALL');
     this.searchQuery.set('');
   }
 }

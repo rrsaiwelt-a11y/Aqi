@@ -1,0 +1,283 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Safety Net (Default-Deny Catch-All)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Hardened Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && isEmailVerified() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && isEmailVerified()
+        && (
+          request.auth.token.email == 'rrsaiwelt@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidStationCode(code) {
+      return code is string && code.size() >= 3 && code.size() <= 48 && code.matches('^[a-z0-9\\-]+$');
+    }
+
+    // Pillar 5: Bounded String Array Guard
+    function isValidSourceTitles(titles) {
+      return titles is list
+        && titles.size() <= 8
+        && (titles.size() == 0 || (titles[0] is string && titles[0].size() <= 200));
+    }
+
+    // Pillar 2: Validation Blueprints (exact parity with firebase-blueprint.json)
+    function isValidOperatorProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'roleLabel', 'preferredModel', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'roleLabel', 'preferredModel', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.roleLabel in ['SOC Analyst', 'Lead Architect']
+        && data.preferredModel in ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiChatSession(data, sessionId) {
+      return data.keys().hasAll(['sessionId', 'ownerId', 'title', 'persona', 'model', 'messageCount', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['sessionId', 'ownerId', 'title', 'persona', 'model', 'messageCount', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.sessionId)
+        && data.sessionId == sessionId
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.persona in ['soc_architect', 'incident_responder', 'environmental_analyst']
+        && data.model in ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']
+        && data.messageCount is int
+        && data.messageCount >= 0
+        && data.messageCount <= 200
+        && data.status in ['active', 'archived']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiChatMessage(data, sessionId, messageId) {
+      return data.keys().hasAll(['messageId', 'sessionId', 'ownerId', 'role', 'mode', 'text', 'modelUsed', 'sourceTitles', 'createdAt'])
+        && data.keys().hasOnly(['messageId', 'sessionId', 'ownerId', 'role', 'mode', 'text', 'modelUsed', 'sourceTitles', 'createdAt'])
+        && isValidId(data.messageId)
+        && data.messageId == messageId
+        && isValidId(data.sessionId)
+        && data.sessionId == sessionId
+        && isValidId(data.ownerId)
+        && data.role in ['user', 'assistant']
+        && data.mode in ['chat', 'search', 'maps', 'transcribe']
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 12000
+        && data.modelUsed is string
+        && data.modelUsed.size() >= 1
+        && data.modelUsed.size() <= 64
+        && isValidSourceTitles(data.sourceTitles)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidOperatorCase(data, caseId) {
+      return data.keys().hasAll(['caseId', 'ownerId', 'stationCode', 'category', 'title', 'summary', 'severity', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['caseId', 'ownerId', 'stationCode', 'category', 'title', 'summary', 'severity', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.caseId)
+        && data.caseId == caseId
+        && isValidId(data.ownerId)
+        && isValidStationCode(data.stationCode)
+        && data.category in ['spoofing_rca', 'mtls_rotation', 'aqi_exceedance', 'three_d_inspection', 'ai_finding']
+        && data.title is string
+        && data.title.size() >= 3
+        && data.title.size() <= 160
+        && data.summary is string
+        && data.summary.size() >= 3
+        && data.summary.size() <= 4000
+        && data.severity in ['info', 'warning', 'critical']
+        && data.status in ['open', 'resolved']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Collection 1: Trusted Admin Registry (client writes strictly denied)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isOwner(adminId);
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // Collection 2: Operator Profiles (PII Isolated, no list scraping)
+    match /operatorProfiles/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidOperatorProfile(incoming(), userId)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().roleLabel == 'SOC Analyst' || isAdmin());
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidOperatorProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'roleLabel', 'preferredModel', 'updatedAt']))
+          || (incoming().roleLabel == existing().roleLabel && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredModel', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // Collection 3: AI Chat Sessions + Master-Gated Messages Subcollection
+    match /aiChatSessions/{sessionId} {
+      allow get: if isValidId(sessionId)
+        && isSignedIn()
+        && isEmailVerified()
+        && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && isEmailVerified()
+        && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(sessionId)
+        && isSignedIn()
+        && isEmailVerified()
+        && isValidAiChatSession(incoming(), sessionId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().messageCount == 0
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(sessionId)
+        && isSignedIn()
+        && isEmailVerified()
+        && isValidAiChatSession(incoming(), sessionId)
+        && incoming().sessionId == existing().sessionId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'model', 'persona', 'messageCount', 'status', 'updatedAt']))
+          || (
+            existing().ownerId == request.auth.uid
+            && existing().status == 'active'
+            && (
+              (incoming().diff(existing()).affectedKeys().hasOnly(['title', 'model', 'persona', 'updatedAt']) && incoming().status == existing().status && incoming().messageCount == existing().messageCount)
+              || (incoming().diff(existing()).affectedKeys().hasOnly(['messageCount', 'updatedAt']) && incoming().messageCount == existing().messageCount + 1)
+              || (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) && incoming().status == 'archived')
+            )
+          )
+        );
+      allow delete: if isValidId(sessionId)
+        && isSignedIn()
+        && isEmailVerified()
+        && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // Pillar 1 & 7: Master Gate + Atomic messageCount increment via getAfter()
+      match /messages/{messageId} {
+        allow get: if isValidId(sessionId)
+          && isValidId(messageId)
+          && isSignedIn()
+          && isEmailVerified()
+          && (
+            get(/databases/$(database)/documents/aiChatSessions/$(sessionId)).data.ownerId == request.auth.uid
+            || isAdmin()
+          );
+        allow list: if isSignedIn()
+          && isEmailVerified()
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(sessionId)
+          && isValidId(messageId)
+          && isSignedIn()
+          && isEmailVerified()
+          && isValidAiChatMessage(incoming(), sessionId, messageId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/aiChatSessions/$(sessionId))
+          && get(/databases/$(database)/documents/aiChatSessions/$(sessionId)).data.ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/aiChatSessions/$(sessionId)).data.status == 'active'
+          && getAfter(/databases/$(database)/documents/aiChatSessions/$(sessionId)).data.messageCount == get(/databases/$(database)/documents/aiChatSessions/$(sessionId)).data.messageCount + 1;
+        allow update: if false;
+        allow delete: if isValidId(sessionId)
+          && isValidId(messageId)
+          && isSignedIn()
+          && isEmailVerified()
+          && (
+            get(/databases/$(database)/documents/aiChatSessions/$(sessionId)).data.ownerId == request.auth.uid
+            || isAdmin()
+          );
+      }
+    }
+
+    // Collection 4: Operator Investigation Cases (Zero Trust Audit Notes)
+    match /operatorCases/{caseId} {
+      allow get: if isValidId(caseId)
+        && isSignedIn()
+        && isEmailVerified()
+        && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && isEmailVerified()
+        && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(caseId)
+        && isSignedIn()
+        && isEmailVerified()
+        && isValidOperatorCase(incoming(), caseId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(caseId)
+        && isSignedIn()
+        && isEmailVerified()
+        && isValidOperatorCase(incoming(), caseId)
+        && incoming().caseId == existing().caseId
+        && incoming().ownerId == existing().ownerId
+        && incoming().stationCode == existing().stationCode
+        && incoming().category == existing().category
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'severity', 'status', 'updatedAt']))
+          || (
+            existing().ownerId == request.auth.uid
+            && existing().status == 'open'
+            && (
+              (incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'severity', 'updatedAt']) && incoming().status == 'open')
+              || (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) && incoming().status == 'resolved')
+            )
+          )
+        );
+      allow delete: if isValidId(caseId)
+        && isSignedIn()
+        && isEmailVerified()
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+  }
+}
